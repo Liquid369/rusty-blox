@@ -578,6 +578,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_write_buffer_size_mb = config
         .get_int("rocksdb.db_write_buffer_size")
         .unwrap_or(1024);
+    // Was unset (0 = 4x summed CF buffers, ~34 GB): idle CFs pinned old WALs and
+    // mainnet replayed 89 of them on restart (6.5 min). Soft trigger: force-flushes
+    // the CFs holding the oldest WAL. Cost: extra small L0 flushes; re-enrich
+    // write stalls unmeasured.
+    let max_total_wal_size_mb = config.get_int("rocksdb.max_total_wal_size").unwrap_or(2048);
     let target_file_size_mb = config
         .get_int("rocksdb.target_file_size_base")
         .unwrap_or(256);
@@ -699,6 +704,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if db_write_buffer_size_mb > 0 {
         db_options.set_db_write_buffer_size(db_write_buffer_size_mb as usize * 1024 * 1024);
     }
+    if max_total_wal_size_mb > 0 {
+        db_options.set_max_total_wal_size(max_total_wal_size_mb as u64 * 1024 * 1024);
+    }
 
     // Advanced concurrency settings
     if enable_pipelined_write {
@@ -718,6 +726,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!(
         write_buffer_mb = write_buffer_size_mb,
         db_write_buffer_mb = db_write_buffer_size_mb,
+        max_total_wal_mb = max_total_wal_size_mb,
         block_cache_mb = block_cache_size_mb,
         max_open_files = max_open_files,
         background_jobs = max_background_jobs,
