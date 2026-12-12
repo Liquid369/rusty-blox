@@ -20,12 +20,13 @@ const props = defineProps({ xpub: { type: String, required: true } })
 const info = ref(null)
 const ledger = ref(null)
 const reindexing = ref(false)
+const busy = ref(false)
 const err = ref(null)
 const loading = ref(true)
 const ledgerPage = ref(1)
 
 async function load() {
-  info.value = null; ledger.value = null; reindexing.value = false; err.value = null
+  info.value = null; ledger.value = null; reindexing.value = false; busy.value = false; err.value = null
   loading.value = true; ledgerPage.value = 1
   try {
     // The real /xpub returns tokens XOR transactions per detail mode (and never
@@ -33,7 +34,10 @@ async function load() {
     info.value = await getXpub(props.xpub, { details: 'tokens', pageSize: 25 })
     ledger.value = await getXpub(props.xpub, { details: 'txs', page: 1, pageSize: 25 })
   } catch (e) {
-    if (e.status === 503) reindexing.value = true
+    // The backend also 503s when every xpub scan slot (or the global request cap)
+    // is taken; that is load, not a reindex, and the banner must say which.
+    if (e.status === 503 && /busy/i.test(e.message)) busy.value = true
+    else if (e.status === 503) reindexing.value = true
     else err.value = e.message
   } finally {
     loading.value = false
@@ -120,6 +124,10 @@ const splitOption = computed(() => {
 
     <div v-if="reindexing" class="banner warn" style="margin-top: var(--space-4)">
       <span class="dot warn"></span> ADDRESS INDEX REINDEXING — explorer is catching up. Retry shortly.
+    </div>
+    <div v-else-if="busy" class="banner warn" style="margin-top: var(--space-4)">
+      <span class="dot warn"></span> Explorer is busy. Retry in a few seconds.
+      <button class="gbtn" style="margin-left: var(--space-3)" @click="load">RETRY</button>
     </div>
     <div v-else-if="err" class="banner bad" style="margin-top: var(--space-4)">{{ err }}</div>
 
