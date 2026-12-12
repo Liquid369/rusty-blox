@@ -39,7 +39,9 @@ async function getJSON(path) {
     throw err
   }
   if (!res.ok) {
-    const err = new Error(`HTTP ${res.status} for ${path}`)
+    const err = new Error(res.status === 429
+      ? 'Explorer is busy (rate limited); please retry shortly'
+      : `HTTP ${res.status} for ${path}`)
     err.status = res.status
     throw err
   }
