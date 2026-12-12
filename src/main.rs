@@ -5,6 +5,10 @@
 #[cfg(not(target_env = "msvc"))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+// The lib's mallctl call already links jemalloc-sys; this keeps the malloc/free
+// override (Cargo.toml feature note) in this bin if that call is ever removed.
+#[cfg(not(target_env = "msvc"))]
+use tikv_jemalloc_sys as _;
 
 use rustyblox::api::{
     // Addresses module
