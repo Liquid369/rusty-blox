@@ -20,7 +20,7 @@ fn main() {
         if let Ok(chain_key) = xpub.ckd_pub(&secp, ChildNumber::from_normal_idx(chain).unwrap()) {
             for i in 0..500 {
                 if let Ok(child) = chain_key.ckd_pub(&secp, ChildNumber::from_normal_idx(i).unwrap()) {
-                    let pubkey_hash = child.public_key.pubkey_hash();
+                    let pubkey_hash = bitcoin::PublicKey::new(child.public_key).pubkey_hash();
                     
                     // Encode as PIVX address (version 30 for mainnet)
                     if let Some(address) = encode_pivx_address(pubkey_hash.as_ref(), 30) {

@@ -19,12 +19,8 @@ path = "diagnose_tx.rs"
 name = "analyze-orphans"
 path = "analyze_orphans.rs"
 
-[[bin]]
-name = "trace-xpub"
-path = "trace_xpub.rs"
-
 [dependencies]
-rocksdb = "0.21"
+rocksdb = "0.24"
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
