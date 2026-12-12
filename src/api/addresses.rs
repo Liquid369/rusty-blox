@@ -608,9 +608,10 @@ pub async fn xpub_v2(
     let xpub_clone = xpub_str.clone();
     let params_clone = params.clone();
 
+    let deadline = xpub_deadline();
     let result = cache
         .get_or_compute(&cache_key, Duration::from_secs(300), || async move {
-            compute_xpub_info(&db_clone, &xpub_clone, &params_clone).await
+            compute_xpub_info(&db_clone, &xpub_clone, &params_clone, deadline).await
         })
         .await;
 
@@ -637,6 +638,12 @@ pub async fn xpub_v2(
                     axum::http::StatusCode::BAD_REQUEST,
                     Json(super::types::BlockbookError::new(msg)),
                 ))
+            } else if msg == XPUB_BUSY {
+                // Load shed, not a fault: a 500 here read as "explorer down" in wallets.
+                Err((
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    Json(super::types::BlockbookError::new(msg)),
+                ))
             } else {
                 Err((
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -653,6 +660,7 @@ pub(crate) async fn compute_xpub_info(
     db: &Arc<DB>,
     xpub_str: &str,
     params: &AddressQuery,
+    deadline: tokio::time::Instant,
 ) -> Result<XPubInfo, Box<dyn std::error::Error + Send + Sync>> {
     // Parse and validate the xpub
     let xpub = parse_xpub(xpub_str).map_err(|e| {
@@ -694,30 +702,82 @@ pub(crate) async fn compute_xpub_info(
 
     let gap_limit = params.gap_limit.unwrap_or(20); // Default 20 per BIP44
     let max_scan_limit = params.max_scan.unwrap_or(1000); // Configurable safety limit (default 1000)
-    let all_addresses = derive_xpub_addresses(db, &xpub, gap_limit, max_scan_limit).await?;
+    let slot = xpub_slot(deadline).await?;
+    let all_addresses = derive_xpub_addresses(db, &xpub, gap_limit, max_scan_limit, &slot).await?;
 
     // Aggregate UTXOs and transactions from all derived addresses
     aggregate_xpub_data(db, xpub_str, &all_addresses, params).await
 }
 
-/// Bound concurrent xpub derive-window scans. A cache miss costs up to 2000
-/// EC derivations + activity reads, and every distinct attacker-supplied xpub
-/// is its own miss; without a cap the global in-flight limits admit enough
-/// concurrent scans to saturate the CPU. Saturated = error, clients retry.
+/// Bound concurrent xpub computes (derive window AND the aggregation after
+/// it). A miss costs up to 4000 derived addresses (maxScan 2000 per chain)
+/// plus every tx body of every used address; the permit used to drop after
+/// derivation, leaving the aggregation capped only by GLOBAL_MAX_INFLIGHT=256.
 static XPUB_SCAN_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+/// Computes admitted (running plus waiting for a scan slot). Beyond this a miss
+/// is refused at once, so xpub computes hold at most 32 of the 256 global
+/// in-flight slots and cannot starve unrelated routes for XPUB_SCAN_WAIT.
+static XPUB_QUEUE_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+
+/// Raised from fail-fast try_acquire: 29,622 of 79,297 /xpub/ requests on
+/// 2026-12-11 were refused while a slot freed within seconds. Must stay under
+/// the 30s TimeoutLayer so a queued request still has time to compute.
+const XPUB_SCAN_WAIT: Duration = Duration::from_secs(10);
+
+/// The REST routes get this from the 30s TimeoutLayer; the websocket has no
+/// such layer, and a WS compute now holds a scan slot until it returns.
+pub(crate) const XPUB_WS_CAP: Duration = Duration::from_secs(30);
+
+/// Returned when no scan slot frees by the deadline; handlers map it to 503.
+pub(crate) const XPUB_BUSY: &str = "xpub scan busy; please retry shortly";
+
+/// Taken in the handler before the cache lookup, so time spent queued on the
+/// cache's per-key lock behind a same-key leader counts against the wait.
+pub(crate) fn xpub_deadline() -> tokio::time::Instant {
+    tokio::time::Instant::now() + XPUB_SCAN_WAIT
+}
+
+/// Held for a whole xpub compute: one queue slot plus one scan slot.
+pub(crate) struct XpubSlot<'a> {
+    _queue: tokio::sync::SemaphorePermit<'a>,
+    _scan: tokio::sync::SemaphorePermit<'a>,
+}
+
+async fn xpub_slot(
+    deadline: tokio::time::Instant,
+) -> Result<XpubSlot<'static>, Box<dyn std::error::Error + Send + Sync>> {
+    slot_by(&XPUB_QUEUE_LIMIT, &XPUB_SCAN_LIMIT, deadline).await
+}
+
+async fn slot_by<'a>(
+    queue: &'a tokio::sync::Semaphore,
+    scan: &'a tokio::sync::Semaphore,
+    deadline: tokio::time::Instant,
+) -> Result<XpubSlot<'a>, Box<dyn std::error::Error + Send + Sync>> {
+    // timeout_at polls acquire() before the timer, so an expired request would
+    // still take a free slot and scan for a client that has gone.
+    if tokio::time::Instant::now() >= deadline {
+        return Err(XPUB_BUSY.into());
+    }
+    let _queue = queue.try_acquire().map_err(|_| XPUB_BUSY)?;
+    match tokio::time::timeout_at(deadline, scan.acquire()).await {
+        Ok(Ok(_scan)) => Ok(XpubSlot { _queue, _scan }),
+        _ => Err(XPUB_BUSY.into()),
+    }
+}
 
 /// BIP44 window scan shared by the xpub account and utxo paths: derive both
 /// chains until `gap_limit` consecutive unused addresses, hard-capped at
-/// `max_scan` per chain. Returns (address, path) pairs.
+/// `max_scan` per chain. Returns (address, path) pairs. The slot argument
+/// forces callers to acquire one; holding it through aggregation is on them.
 pub(crate) async fn derive_xpub_addresses(
     db: &Arc<DB>,
     xpub: &bitcoin::util::bip32::ExtendedPubKey,
     gap_limit: u32,
     max_scan: u32,
+    _slot: &XpubSlot<'_>,
 ) -> Result<Vec<(String, String)>, Box<dyn std::error::Error + Send + Sync>> {
-    let _permit = XPUB_SCAN_LIMIT
-        .try_acquire()
-        .map_err(|_| "xpub scan busy; please retry shortly")?;
     let secp = bitcoin::secp256k1::Secp256k1::new();
     let mut all_addresses: Vec<(String, String)> = Vec::new();
     for chain in [0u32, 1u32] {
@@ -999,9 +1059,22 @@ async fn aggregate_xpub_data(
     // field for details >= txids).
     let lifetime_unique_count = unique_txids.len();
 
-    // Sort transactions by block height (descending = newest first)
-    let mut txid_heights: Vec<(String, i32)> = Vec::new();
+    // Sort transactions by block height (descending = newest first). Modes that
+    // return no txids only need the count, which order cannot change. Skipping
+    // the height read drops one of the two tx-record probes per txid on every
+    // prod xpub request (79,296 of 79,297 were tokenBalances on 2026-12-11).
+    // from/to still needs heights.
+    let txids_unused = matches!(
+        params.details.as_str(),
+        "basic" | "tokens" | "tokenBalances"
+    ) && params.from.is_none()
+        && params.to.is_none();
+    let mut txid_heights: Vec<(String, i32)> = Vec::with_capacity(unique_txids.len());
     for txid in &unique_txids {
+        if txids_unused {
+            txid_heights.push((txid.clone(), 0));
+            continue;
+        }
         if let Ok(txid_bytes) = hex::decode(txid) {
             // Height via the shared stub-safe reader (BOTH key orders): a raw
             // display-only read sorted internal-keyed (initial-sync) txs as height 0
@@ -1284,6 +1357,7 @@ pub(crate) async fn compute_xpub_utxos(
     db: &Arc<DB>,
     xpub_str: &str,
     gap: u32,
+    deadline: tokio::time::Instant,
 ) -> Result<(Vec<UTXO>, Vec<(String, String)>), Box<dyn std::error::Error + Send + Sync>> {
     let xpub = parse_xpub(xpub_str).map_err(|e| format!("Invalid xpub format: {e}"))?;
     if xpub.depth != 3 {
@@ -1294,7 +1368,8 @@ pub(crate) async fn compute_xpub_utxos(
         )
         .into());
     }
-    let derived = derive_xpub_addresses(db, &xpub, gap, 1000).await?;
+    let slot = xpub_slot(deadline).await?;
+    let derived = derive_xpub_addresses(db, &xpub, gap, 1000, &slot).await?;
     let mut rows: Vec<UTXO> = Vec::new();
     for (addr, path) in &derived {
         let mut utxos = compute_utxos(db, addr).await?;
@@ -1357,9 +1432,10 @@ pub async fn utxo_v2(
         let cache_key = format!("utxo:xpub:{address}:{gap}");
         let db_clone = Arc::clone(&db);
         let xpub_clone = address.clone();
+        let deadline = xpub_deadline();
         let result = cache
             .get_or_compute(&cache_key, Duration::from_secs(30), || async move {
-                compute_xpub_utxos(&db_clone, &xpub_clone, gap).await
+                compute_xpub_utxos(&db_clone, &xpub_clone, gap, deadline).await
             })
             .await;
         return match result {
@@ -1382,6 +1458,12 @@ pub async fn utxo_v2(
             }
             Err(e) => {
                 warn!(xpub = %address, error = %e, "xpub utxo compute failed");
+                if e.to_string() == XPUB_BUSY {
+                    return Err((
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                        Json(super::types::BlockbookError::new(XPUB_BUSY)),
+                    ));
+                }
                 Err((
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                     Json(super::types::BlockbookError::new(
@@ -1667,6 +1749,60 @@ mod tests {
         assert!(!is_valid_xpub(&bitcoin::util::base58::check_encode_slice(
             &p
         )));
+    }
+
+    #[tokio::test]
+    async fn xpub_slot_waits_to_deadline_and_bounds_the_queue() {
+        use super::{slot_by, XPUB_BUSY};
+        use tokio::sync::Semaphore;
+        use tokio::time::{Duration, Instant};
+        let queue = Semaphore::new(3);
+        let scan = Semaphore::new(1);
+        let held = slot_by(&queue, &scan, Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+
+        // Scan slot taken: waits out the deadline, then refuses.
+        let start = Instant::now();
+        let err = slot_by(&queue, &scan, start + Duration::from_millis(50))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), XPUB_BUSY);
+        assert!(
+            start.elapsed() >= Duration::from_millis(50),
+            "waited, not fail-fast"
+        );
+
+        // Expired deadline refuses even with a free scan slot.
+        let free = Semaphore::new(1);
+        assert!(slot_by(&queue, &free, Instant::now()).await.is_err());
+        assert_eq!(free.available_permits(), 1);
+
+        // Queue full: refused at once, no wait.
+        let other = Semaphore::new(1);
+        let _a = other.try_acquire().unwrap();
+        let _b = queue.try_acquire_many(2).unwrap();
+        let t = Instant::now();
+        assert!(slot_by(&queue, &other, t + Duration::from_secs(5))
+            .await
+            .is_err());
+        // A waiting implementation would take the full 5s.
+        assert!(
+            t.elapsed() < Duration::from_secs(4),
+            "queue-full must not wait"
+        );
+        drop(_b);
+
+        // A scan slot freed before the deadline is taken.
+        let (got, ()) = tokio::join!(
+            slot_by(&queue, &scan, Instant::now() + Duration::from_secs(5)),
+            async {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                drop(held);
+            }
+        );
+        assert!(got.is_ok());
     }
 
     /// Option-① regression: compute_address_info must (a) serve balance/totals

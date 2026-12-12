@@ -438,17 +438,22 @@ async fn dispatch(
                 if !super::addresses::is_valid_xpub(&descriptor) {
                     return Err("Invalid xpub".to_string());
                 }
+                let deadline = super::addresses::xpub_deadline();
                 let db = Arc::clone(&ctx.db);
                 let d = descriptor.clone();
                 let qc = q.clone();
-                let mut info = ctx
-                    .cache
-                    .get_or_compute(
-                        &format!("xpub:{descriptor}:{q:?}"),
+                let key = format!("xpub:{descriptor}:{q:?}");
+                let compute =
+                    ctx.cache.get_or_compute(
+                        &key,
                         std::time::Duration::from_secs(300),
-                        || async move { super::addresses::compute_xpub_info(&db, &d, &qc).await },
-                    )
+                        || async move {
+                            super::addresses::compute_xpub_info(&db, &d, &qc, deadline).await
+                        },
+                    );
+                let mut info = tokio::time::timeout(super::addresses::XPUB_WS_CAP, compute)
                     .await
+                    .map_err(|_| "xpub compute timed out; please retry".to_string())?
                     .map_err(|e| e.to_string())?;
                 super::addresses::apply_xpub_mempool_overlay(
                     &ctx.mempool,
@@ -494,17 +499,23 @@ async fn dispatch(
                 // REST-identical cache key + overlay flow (see utxo_v2's
                 // xpub branch); ws has no confirmed/gap params, defaults 20.
                 let gap = 20u32;
+                let deadline = super::addresses::xpub_deadline();
                 let db = Arc::clone(&ctx.db);
                 let d = descriptor.to_string();
-                let (mut rows, derived) = ctx
-                    .cache
-                    .get_or_compute(
-                        &format!("utxo:xpub:{descriptor}:{gap}"),
+                let key = format!("utxo:xpub:{descriptor}:{gap}");
+                let compute =
+                    ctx.cache.get_or_compute(
+                        &key,
                         std::time::Duration::from_secs(30),
-                        || async move { super::addresses::compute_xpub_utxos(&db, &d, gap).await },
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?;
+                        || async move {
+                            super::addresses::compute_xpub_utxos(&db, &d, gap, deadline).await
+                        },
+                    );
+                let (mut rows, derived) =
+                    tokio::time::timeout(super::addresses::XPUB_WS_CAP, compute)
+                        .await
+                        .map_err(|_| "xpub compute timed out; please retry".to_string())?
+                        .map_err(|e| e.to_string())?;
                 for (addr, path) in &derived {
                     super::addresses::apply_utxo_mempool_overlay(&ctx.mempool, addr, &mut rows)
                         .await;
