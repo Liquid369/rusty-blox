@@ -5,8 +5,8 @@
 #[cfg(not(target_env = "msvc"))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-// Keeps jemalloc-sys visible to rustc so its malloc/free override the libc ones
-// for RocksDB's C++ allocations too (see the Cargo.toml feature note).
+// The lib's mallctl call already links jemalloc-sys; this keeps the malloc/free
+// override (Cargo.toml feature note) in this bin if that call is ever removed.
 #[cfg(not(target_env = "msvc"))]
 use tikv_jemalloc_sys as _;
 
