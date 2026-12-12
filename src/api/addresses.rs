@@ -257,12 +257,12 @@ pub(crate) async fn apply_xpub_mempool_overlay(
         let Ok(xpub) = parse_xpub(xpub_str) else {
             return;
         };
-        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let secp = &*SECP;
         let window = gap.clamp(20, 200);
         let mut out = Vec::with_capacity((window as usize) * 2);
         for chain in [0u32, 1] {
             for i in 0..window {
-                if let Ok((addr, _)) = derive_address(&xpub, &secp, chain, i, xpub.depth) {
+                if let Ok((addr, _)) = derive_address(&xpub, secp, chain, i, xpub.depth) {
                     out.push(addr);
                 }
             }
@@ -715,10 +715,19 @@ pub(crate) async fn compute_xpub_info(
 /// derivation, leaving the aggregation capped only by GLOBAL_MAX_INFLIGHT=256.
 static XPUB_SCAN_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
+/// Built once: secp256k1 0.20 builds its precomputation tables inside
+/// Secp256k1::new() (~6 ms CPU on an M-series core). Per-request contexts put
+/// an empty xpub scan at 8.2 ms CPU; shared, 4.2 ms (500 -> 685 scans/s).
+static SECP: std::sync::LazyLock<bitcoin::secp256k1::Secp256k1<bitcoin::secp256k1::All>> =
+    std::sync::LazyLock::new(bitcoin::secp256k1::Secp256k1::new);
+
 /// Computes admitted (running plus waiting for a scan slot). Beyond this a miss
-/// is refused at once, so xpub computes hold at most 32 of the 256 global
-/// in-flight slots and cannot starve unrelated routes for XPUB_SCAN_WAIT.
-static XPUB_QUEUE_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+/// is refused at once. Raised from 32: prod xpub traffic arrives in bursts of
+/// ~60 within a second, and 1,810 of 14,804 requests on 2026-12-12 were refused
+/// busy, clustered in those bursts. At ~25 scans/s, 128 drain in ~5 s, inside
+/// XPUB_SCAN_WAIT.
+/// Cost: xpub computes can hold 128 of the 256 global in-flight slots.
+static XPUB_QUEUE_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(128);
 
 /// Raised from fail-fast try_acquire: 29,622 of 79,297 /xpub/ requests on
 /// 2026-12-11 were refused while a slot freed within seconds. Must stay under
@@ -778,7 +787,7 @@ pub(crate) async fn derive_xpub_addresses(
     max_scan: u32,
     _slot: &XpubSlot<'_>,
 ) -> Result<Vec<(String, String)>, Box<dyn std::error::Error + Send + Sync>> {
-    let secp = bitcoin::secp256k1::Secp256k1::new();
+    let secp = &*SECP;
     let mut all_addresses: Vec<(String, String)> = Vec::new();
     for chain in [0u32, 1u32] {
         let mut consecutive_unused = 0;
@@ -786,7 +795,7 @@ pub(crate) async fn derive_xpub_addresses(
             if consecutive_unused >= gap_limit {
                 break;
             }
-            match derive_address(xpub, &secp, chain, i, xpub.depth) {
+            match derive_address(xpub, secp, chain, i, xpub.depth) {
                 Ok((address, path)) => {
                     if check_address_activity(db, &address).await? {
                         consecutive_unused = 0;
