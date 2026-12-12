@@ -574,12 +574,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_write_buffer_size_mb = config
         .get_int("rocksdb.db_write_buffer_size")
         .unwrap_or(1024);
-    // Was unset (RocksDB 0 = 4x the summed per-CF buffers, ~34 GB here). A
-    // rarely written CF pins the oldest WAL until it flushes, so WALs piled up:
-    // mainnet replayed 89 of them on 2026-12-12, 6.5 min of a 9 min outage.
-    // Past this size RocksDB force-flushes the CFs holding the oldest WAL; it is
-    // a soft trigger, so live WAL can overshoot it briefly. Cost: extra small
-    // L0 flushes, which can add write stalls during enrichment (unmeasured).
+    // Was unset (0 = 4x summed CF buffers, ~34 GB): idle CFs pinned old WALs and
+    // mainnet replayed 89 of them on restart (6.5 min). Soft trigger: force-flushes
+    // the CFs holding the oldest WAL. Cost: extra small L0 flushes; re-enrich
+    // write stalls unmeasured.
     let max_total_wal_size_mb = config.get_int("rocksdb.max_total_wal_size").unwrap_or(2048);
     let target_file_size_mb = config
         .get_int("rocksdb.target_file_size_base")
