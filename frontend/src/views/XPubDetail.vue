@@ -25,22 +25,33 @@ const err = ref(null)
 const loading = ref(true)
 const ledgerPage = ref(1)
 
+// A response for a previous xpub (prop changed mid-flight) or a superseded
+// page click must not land under the current header. load() bumps both.
+let gen = 0
+let pageGen = 0
+
 async function load() {
+  const g = ++gen; pageGen++
   info.value = null; ledger.value = null; reindexing.value = false; busy.value = false; err.value = null
   loading.value = true; ledgerPage.value = 1
   try {
     // The real /xpub returns tokens XOR transactions per detail mode (and never
     // txids), so the address breakdown and the merged ledger need separate calls.
-    info.value = await getXpub(props.xpub, { details: 'tokens', pageSize: 25 })
-    ledger.value = await getXpub(props.xpub, { details: 'txs', page: 1, pageSize: 25 })
+    const i = await getXpub(props.xpub, { details: 'tokens', pageSize: 25 })
+    if (g !== gen) return
+    info.value = i
+    const l = await getXpub(props.xpub, { details: 'txs', page: 1, pageSize: 25 })
+    if (g !== gen) return
+    ledger.value = l
   } catch (e) {
+    if (g !== gen) return
     // The backend also 503s when every xpub scan slot (or the global request cap)
-    // is taken; that is load, not a reindex, and the banner must say which.
-    if (e.status === 503 && /busy/i.test(e.message)) busy.value = true
+    // is taken, and nginx 429s when rate limited; that is load, not a reindex.
+    if (e.status === 429 || (e.status === 503 && /busy/i.test(e.message))) busy.value = true
     else if (e.status === 503) reindexing.value = true
     else err.value = e.message
   } finally {
-    loading.value = false
+    if (g === gen) loading.value = false
   }
 }
 
@@ -48,8 +59,11 @@ async function load() {
 // page-independent). Keep the current page on error.
 async function goLedgerPage(p) {
   if (p < 1 || p > (ledger.value?.totalPages || 1)) return
+  const pg = ++pageGen
   try {
-    ledger.value = await getXpub(props.xpub, { details: 'txs', page: p, pageSize: 25 })
+    const l = await getXpub(props.xpub, { details: 'txs', page: p, pageSize: 25 })
+    if (pg !== pageGen) return
+    ledger.value = l
     ledgerPage.value = p
   } catch { /* keep current page */ }
 }
