@@ -122,6 +122,7 @@ write_buffer_size = 256              # MB per column family
 max_write_buffer_number = 4
 min_write_buffer_number_to_merge = 2
 db_write_buffer_size = 1024          # MB global memtable ceiling (0 = unlimited)
+max_total_wal_size = 2048            # MB of live WAL before the CFs pinning the oldest WAL are flushed; keeps restart replay near this size (0 = RocksDB default, ~34 GB)
 block_cache_size = 512               # MB shared read cache
 
 # File + compaction tuning

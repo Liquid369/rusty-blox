@@ -574,6 +574,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_write_buffer_size_mb = config
         .get_int("rocksdb.db_write_buffer_size")
         .unwrap_or(1024);
+    // Was unset (RocksDB 0 = 4x the summed per-CF buffers, ~34 GB here). A
+    // rarely written CF pins the oldest WAL until it flushes, so WALs piled up:
+    // mainnet replayed 89 of them on 2026-12-12, 6.5 min of a 9 min outage.
+    // Past this size RocksDB force-flushes the CFs holding the oldest WAL; it is
+    // a soft trigger, so live WAL can overshoot it briefly. Cost: extra small
+    // L0 flushes, which can add write stalls during enrichment (unmeasured).
+    let max_total_wal_size_mb = config.get_int("rocksdb.max_total_wal_size").unwrap_or(2048);
     let target_file_size_mb = config
         .get_int("rocksdb.target_file_size_base")
         .unwrap_or(256);
@@ -695,6 +702,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if db_write_buffer_size_mb > 0 {
         db_options.set_db_write_buffer_size(db_write_buffer_size_mb as usize * 1024 * 1024);
     }
+    if max_total_wal_size_mb > 0 {
+        db_options.set_max_total_wal_size(max_total_wal_size_mb as u64 * 1024 * 1024);
+    }
 
     // Advanced concurrency settings
     if enable_pipelined_write {
@@ -714,6 +724,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!(
         write_buffer_mb = write_buffer_size_mb,
         db_write_buffer_mb = db_write_buffer_size_mb,
+        max_total_wal_mb = max_total_wal_size_mb,
         block_cache_mb = block_cache_size_mb,
         max_open_files = max_open_files,
         background_jobs = max_background_jobs,
