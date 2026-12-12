@@ -24,7 +24,13 @@ const demo503 = ref(false)
 const loading = ref(true)
 const page = ref(1)
 
+// A response for a previous address (prop changed mid-flight) or a superseded
+// page click must not land under the current header. load() bumps both.
+let gen = 0
+let pageGen = 0
+
 async function load() {
+  const g = ++gen; pageGen++
   err.value = null; reindexing.value = false; info.value = null; utxos.value = []
   history.value = undefined // undefined = loading, null = failed, [] = empty
   loading.value = true; page.value = 1
@@ -33,26 +39,34 @@ async function load() {
   // hex + sapling proofs the ledger never reads (a whale page-1 was ~600KB).
   const histPromise = getBalanceHistory(props.addr)
   try {
-    ;[info.value, utxos.value] = await Promise.all([
+    const [i, u] = await Promise.all([
       getAddress(props.addr, { details: 'txslight', page: 1, pageSize: 25 }),
       getUtxo(props.addr)
     ])
+    if (g !== gen) return
+    info.value = i; utxos.value = u
   } catch (e) {
+    if (g !== gen) return
     if (e.status === 503) reindexing.value = true
     else err.value = e.message
   } finally {
-    loading.value = false
+    if (g === gen) loading.value = false
   }
   // Non-fatal: a failed series shows "unavailable" in its panel, never a wrong curve.
-  try { history.value = await histPromise } catch { history.value = null }
+  let h = null
+  try { h = await histPromise } catch { /* unavailable */ }
+  if (g === gen) history.value = h
 }
 
 // Server-side ledger pagination: re-fetch just the tx page (the charts + totals
 // are page-independent). Keep the current page if the fetch fails.
 async function goPage(p) {
   if (p < 1 || p > (info.value?.totalPages || 1)) return
+  const pg = ++pageGen
   try {
-    info.value = await getAddress(props.addr, { details: 'txslight', page: p, pageSize: 25 })
+    const i = await getAddress(props.addr, { details: 'txslight', page: p, pageSize: 25 })
+    if (pg !== pageGen) return
+    info.value = i
     page.value = p
   } catch { /* keep current page */ }
 }
