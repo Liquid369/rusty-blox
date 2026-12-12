@@ -111,7 +111,11 @@ tikv-jemallocator = "=0.6.1"
 # Direct handle to jemalloc's mallctl (already in the lock via jemallocator) so
 # the sync can force an arena purge at the parse->enrich phase boundary, handing
 # freed-but-retained parse/resolve pages back to the OS.
-tikv-jemalloc-sys = "=0.6.1"
+# override_allocator: RocksDB is C++ and allocated through glibc malloc, so its
+# block cache and memtable churn landed in glibc arenas (mainnet 2026-12-12: 85 x
+# 64 MiB arenas = 5.4 of 6.2 GiB RSS, block cache steady at 475 MB; OOM at ~16
+# GiB). This exports jemalloc's malloc/free for every C/C++ caller in the binary.
+tikv-jemalloc-sys = { version = "=0.6.1", features = ["override_allocator_on_supported_platforms"] }
 hex = "0.4.3"
 rocksdb = "0.24.0"
 byteorder = "1.3"

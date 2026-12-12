@@ -5,6 +5,10 @@
 #[cfg(not(target_env = "msvc"))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+// Keeps jemalloc-sys visible to rustc so its malloc/free override the libc ones
+// for RocksDB's C++ allocations too (see the Cargo.toml feature note).
+#[cfg(not(target_env = "msvc"))]
+use tikv_jemalloc_sys as _;
 
 use rustyblox::api::{
     // Addresses module
