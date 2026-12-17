@@ -10,8 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path = get_db_path(&config)?;
     let mut opts = rocksdb::Options::default();
     opts.create_if_missing(false);
-    let cfs = rocksdb::DB::list_cf(&opts, &db_path)?;
-    let db = std::sync::Arc::new(rocksdb::DB::open_cf(&opts, &db_path, &cfs)?);
+    let db = std::sync::Arc::new(rustyblox::db_utils::open_tool_db(&opts, &db_path)?);
     let cf_state = db.cf_handle("chain_state").ok_or("no chain_state")?;
     let cf_meta = db.cf_handle("chain_metadata").ok_or("no chain_metadata")?;
     let cf_blocks = db.cf_handle("blocks").ok_or("no blocks")?;

@@ -32,7 +32,7 @@
 //! - Cold staking attribution errors
 
 use clap::Parser;
-use rocksdb::{ColumnFamilyDescriptor, Options, DB};
+use rocksdb::{Options, DB};
 use rustyblox::chainstate_leveldb::read_chainstate_map;
 use rustyblox::config::{get_db_path, get_global_config, init_global_config};
 use rustyblox::maturity::{filter_spendable_utxos, get_current_height};
@@ -155,14 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut db_options = Options::default();
         db_options.create_if_missing(false); // DB must already exist
 
-        let cf_names =
-            DB::list_cf(&db_options, &db_path_str).unwrap_or_else(|_| vec!["default".to_string()]);
-        let cf_descriptors: Vec<ColumnFamilyDescriptor> = cf_names
-            .iter()
-            .map(|cf| ColumnFamilyDescriptor::new(cf, Options::default()))
-            .collect();
-
-        let db = match DB::open_cf_descriptors(&db_options, db_path_str, cf_descriptors) {
+        let db = match rustyblox::db_utils::open_tool_db(&db_options, &db_path_str) {
             Ok(db) => Arc::new(db),
             Err(e) => {
                 eprintln!("❌ Failed to open explorer database: {e}");

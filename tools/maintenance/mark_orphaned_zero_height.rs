@@ -2,7 +2,7 @@
 ///
 /// These are transactions that were indexed during reorgs or with incomplete data
 /// and never made it into the canonical chain. They should be excluded from UTXO sets.
-use rocksdb::{ColumnFamilyDescriptor, IteratorMode, Options, WriteBatch, DB};
+use rocksdb::{IteratorMode, Options, WriteBatch};
 use rustyblox::config::{get_db_path, load_config};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,13 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("📂 Opening database: {db_path}");
 
     let opts = Options::default();
-    let cf_names = DB::list_cf(&opts, &db_path).unwrap_or_else(|_| vec!["default".to_string()]);
-    let cfs: Vec<ColumnFamilyDescriptor> = cf_names
-        .iter()
-        .map(|name| ColumnFamilyDescriptor::new(name, Options::default()))
-        .collect();
-
-    let db = Arc::new(DB::open_cf_descriptors(&opts, &db_path, cfs)?);
+    let db = Arc::new(rustyblox::db_utils::open_tool_db(&opts, &db_path)?);
     println!("✅ Database opened\n");
 
     // Step 1: Build canonical chain txid set from 'B' index
