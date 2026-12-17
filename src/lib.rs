@@ -29,6 +29,7 @@ pub const COLUMN_FAMILIES: &[&str] = &[
     "tail_meta",   // private: tail cursor/anchor + (claimed_height,state) index
 ];
 
+pub mod addr_index_rewrite;
 pub mod address;
 pub mod atomic_writer;
 pub mod batch_writer;

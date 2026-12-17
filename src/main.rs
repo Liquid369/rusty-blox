@@ -769,6 +769,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         rustyblox::db_sampler::start_db_size_sampler(sampler_db, 60).await;
     });
 
+    if rustyblox::addr_index_rewrite::is_enabled() {
+        rustyblox::addr_index_rewrite::spawn(Arc::clone(&db_arc));
+    }
+
     // Fiat rate sampler: self-backfills the daily series once, then samples.
     let fiat_db = Arc::clone(&db_arc);
     tokio::spawn(async move {
