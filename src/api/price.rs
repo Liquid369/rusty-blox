@@ -26,46 +26,56 @@ pub struct PriceData {
     pub stale: bool,
 }
 
+/// Raised from 60 s: the CoinGecko demo key allows 10,000 successful calls a month.
+/// 60 s alone is 43,200; 600 s is 4,320, plus 2,880 from the 900 s fiat sampler.
+/// Cost: the live price is up to 10 min old.
+const PRICE_TTL: Duration = Duration::from_secs(600);
+
 /// GET /api/v2/price
 /// Returns current PIVX price in USD, EUR, and BTC
 ///
-/// **CACHED**: 60 second TTL (CoinGecko rate limit protection)
+/// **CACHED**: `PRICE_TTL`
 pub async fn price_v2(
     Extension(cache): Extension<Arc<CacheManager>>,
     Extension(db): Extension<Arc<rocksdb::DB>>,
 ) -> Result<Json<PriceData>, (StatusCode, Json<BlockbookError>)> {
+    // The fallback runs inside the cached compute: an uncached failure made every
+    // request queue on the single-flight lock and re-fetch, ~420 ms each, which
+    // kept CoinGecko answering 429 (2,416 failures per 5,513 requests in 1 h).
+    // Cost: with a stored rate, a recovered source shows up to `PRICE_TTL` late.
+    let cache2 = Arc::clone(&cache);
     let result = cache
-        .get_or_compute("price:latest", Duration::from_secs(60), || async move {
-            fetch_price().await.map_err(|e| {
-                Box::new(std::io::Error::other(format!("Failed to fetch price: {e}")))
-                    as Box<dyn std::error::Error + Send + Sync>
-            })
+        .get_or_compute("price:latest", PRICE_TTL, || async move {
+            match fetch_price().await {
+                Ok(p) => Ok(p),
+                Err(e) => {
+                    // Zeros with a fresh timestamp read as "price is 0 right now";
+                    // the stored daily rate is an honest, labeled substitute.
+                    tracing::warn!(error = %e, "live PIVX price unavailable; serving stored rate");
+                    let series = super::tickers::cached_series_pub(&db, &cache2).await;
+                    match series.iter().next_back() {
+                        Some((ts, r)) => Ok(PriceData {
+                            usd: r.usd,
+                            eur: r.eur,
+                            btc: r.btc,
+                            last_updated: *ts,
+                            stale: true,
+                        }),
+                        None => Err(()),
+                    }
+                }
+            }
         })
         .await;
 
-    match result {
-        Ok(price) => Ok(Json(price)),
-        Err(e) => {
-            // Zeros with a fresh timestamp read as "price is 0 right now"; the
-            // stored daily rate is an honest, labeled substitute. 503 only
-            // when nothing has ever been stored.
-            tracing::warn!(error = %e, "live PIVX price unavailable; serving stored rate");
-            let series = super::tickers::cached_series_pub(&db, &cache).await;
-            match series.iter().next_back() {
-                Some((ts, r)) => Ok(Json(PriceData {
-                    usd: r.usd,
-                    eur: r.eur,
-                    btc: r.btc,
-                    last_updated: *ts,
-                    stale: true,
-                })),
-                None => Err((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Json(BlockbookError::new("Price unavailable")),
-                )),
-            }
-        }
-    }
+    // 503 only when nothing has ever been stored; not cached, so the first
+    // successful fetch serves immediately.
+    result.map(Json).map_err(|()| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(BlockbookError::new("Price unavailable")),
+        )
+    })
 }
 
 /// Live price: CoinGecko, then CoinPaprika. Shared by /price and the fiat
