@@ -1,4 +1,4 @@
-use rocksdb::{Options, DB};
+use rocksdb::Options;
 use rustyblox::config::{get_db_path, load_config};
 use rustyblox::parser::deserialize_transaction;
 use std::collections::HashMap;
@@ -17,9 +17,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path = get_db_path(&config)?;
 
     let opts = Options::default();
-    let cf_names = DB::list_cf(&opts, &db_path).unwrap_or_else(|_| vec!["default".to_string()]);
 
-    let db = Arc::new(DB::open_cf(&opts, &db_path, &cf_names)?);
+    let db = Arc::new(rustyblox::db_utils::open_tool_db(&opts, &db_path)?);
 
     // Get address data from our DB
     let cf_addr_index = db

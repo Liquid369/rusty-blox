@@ -1,4 +1,4 @@
-use rocksdb::{Options as RocksOptions, DB};
+use rocksdb::Options as RocksOptions;
 use rustyblox::config::{get_db_path, load_config};
 use std::fs;
 use std::io;
@@ -98,9 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     opts.create_if_missing(false);
     opts.create_missing_column_families(false);
 
-    let cf_names = DB::list_cf(&opts, &db_path).unwrap_or_else(|_| vec!["default".to_string()]);
-
-    let db = DB::open_cf(&opts, &db_path, &cf_names)?;
+    let db = rustyblox::db_utils::open_tool_db(&opts, &db_path)?;
     println!("✅ Database opened");
 
     // Get chain_metadata CF

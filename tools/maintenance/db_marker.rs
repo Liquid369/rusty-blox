@@ -25,8 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut opts = rocksdb::Options::default();
     opts.create_if_missing(false);
-    let cfs = rocksdb::DB::list_cf(&opts, &db_path)?;
-    let db = Arc::new(rocksdb::DB::open_cf(&opts, &db_path, &cfs)?);
+    let db = Arc::new(rustyblox::db_utils::open_tool_db(&opts, &db_path)?);
     let cf = db
         .cf_handle("chain_state")
         .ok_or("chain_state CF not found")?;

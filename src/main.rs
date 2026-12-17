@@ -664,16 +664,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "addr_index" => {
                 // Address index: High read volume, prefix scans (by address)
                 cf_opts.set_prefix_extractor(rocksdb::SliceTransform::create_fixed_prefix(1)); // 'a' prefix
-                cf_opts.optimize_for_point_lookup(512); // Larger bloom filter for addresses (512MB)
-                                                        // More aggressive caching for frequently accessed addresses
-                block_opts.set_block_size(32 * 1024); // Larger blocks (32KB) for better compression
+                                                                                               // Only its memtable settings survive: the table factory below replaces
+                                                                                               // its cache and bloom.
+                cf_opts.optimize_for_point_lookup(512);
 
                 // set_block_based_table_factory below discards optimize_for_point_lookup's
                 // filter, so every absent-address Get read a ~300 KB data block per L0 file.
-                // Whole-key: FixedPrefix(1) is useless for Get.
-                // Cost: ~10 bits/key of table-reader memory outside the block cache.
-                block_opts.set_bloom_filter(10.0, false);
-                block_opts.set_whole_key_filtering(true);
+                rustyblox::db_utils::addr_index_block_options(&mut block_opts);
             }
             "utxo" => {
                 // UTXO: High read/write volume, point lookups
@@ -772,6 +769,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(async move {
         rustyblox::db_sampler::start_db_size_sampler(sampler_db, 60).await;
     });
+
+    if rustyblox::addr_index_rewrite::is_enabled() {
+        rustyblox::addr_index_rewrite::spawn(Arc::clone(&db_arc));
+    }
 
     // Fiat rate sampler: self-backfills the daily series once, then samples.
     let fiat_db = Arc::clone(&db_arc);

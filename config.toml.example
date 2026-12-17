@@ -142,6 +142,12 @@ enable_pipelined_write = true
 allow_concurrent_memtable_write = true
 enable_write_thread_adaptive_yield = true
 
+# One-shot background rewrite so addr_index SSTs from before the bloom filter get one.
+# Starts 2 min after boot, pauses as long as each compaction took, resumes after a
+# restart, no-op once done. Cost: on a mainnet copy, 1.1-1.4 GB written, most of it in
+# one unthrottled first compaction.
+addr_index_filter_rewrite = false
+
 [rpc]
 # PIVX Core RPC connection (must match your pivx.conf).
 host = "http://127.0.0.1:51472"

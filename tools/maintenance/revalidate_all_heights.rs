@@ -1,4 +1,4 @@
-use rocksdb::{ColumnFamilyDescriptor, IteratorMode, Options, WriteBatch, DB};
+use rocksdb::{IteratorMode, Options, WriteBatch};
 use rustyblox::config::{get_db_path, load_config};
 use std::collections::HashMap;
 /// Re-validate ALL transaction heights against canonical chain
@@ -28,13 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Options::default();
     opts.create_if_missing(false);
 
-    let cf_names = DB::list_cf(&opts, &db_path).unwrap_or_else(|_| vec!["default".to_string()]);
-    let cfs: Vec<ColumnFamilyDescriptor> = cf_names
-        .iter()
-        .map(|name| ColumnFamilyDescriptor::new(name, Options::default()))
-        .collect();
-
-    let db = Arc::new(DB::open_cf_descriptors(&opts, &db_path, cfs)?);
+    let db = Arc::new(rustyblox::db_utils::open_tool_db(&opts, &db_path)?);
 
     println!("✅ Database opened\n");
 

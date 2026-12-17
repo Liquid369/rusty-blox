@@ -1,9 +1,43 @@
-use rocksdb::{WriteBatch, WriteOptions, DB};
+use rocksdb::{BlockBasedOptions, ColumnFamilyDescriptor, Options, WriteBatch, WriteOptions, DB};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 pub const IN_PROGRESS: &str = "in-progress";
+
+/// addr_index table options, shared by the server and every read-write tool: RocksDB
+/// builds each flushed or compacted SST (WAL replay at open included) with the
+/// opener's options, so a tool without these writes filterless addr_index SSTs.
+/// Cost: ~10 bits/key of table-reader memory outside the block cache (+8.6 MB mainnet).
+pub fn addr_index_block_options(b: &mut BlockBasedOptions) {
+    b.set_block_size(32 * 1024);
+    // Whole-key: FixedPrefix(1) is useless for Get.
+    b.set_bloom_filter(10.0, false);
+    b.set_whole_key_filtering(true);
+}
+
+/// Read-write opener for tools: every CF the DB has, so recovery can run.
+/// ponytail: only addr_index gets the server's table options and prefix extractor;
+/// other CFs keep Options::default(), so `blocks` opens leveled, not universal.
+pub fn open_tool_db<P: AsRef<std::path::Path>>(
+    opts: &Options,
+    path: P,
+) -> Result<DB, rocksdb::Error> {
+    let descs: Vec<_> = DB::list_cf(opts, &path)?
+        .into_iter()
+        .map(|name| {
+            let mut o = Options::default();
+            if name == "addr_index" {
+                o.set_prefix_extractor(rocksdb::SliceTransform::create_fixed_prefix(1));
+                let mut b = BlockBasedOptions::default();
+                addr_index_block_options(&mut b);
+                o.set_block_based_table_factory(&b);
+            }
+            ColumnFamilyDescriptor::new(name, o)
+        })
+        .collect();
+    DB::open_cf_descriptors(opts, path, descs)
+}
 
 /// Build a `WriteOptions` configured for bulk-ingest writes.
 ///
@@ -168,4 +202,41 @@ pub async fn batch_put_cf(
     })
     .await
     .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?
+}
+
+#[cfg(test)]
+mod tool_db_tests {
+    use super::*;
+
+    #[test]
+    fn tool_opener_writes_filtered_addr_index_ssts() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut o = Options::default();
+        o.create_if_missing(true);
+        o.create_missing_column_families(true);
+        DB::open_cf(&o, temp.path(), ["addr_index", "chain_state"]).unwrap();
+
+        let db = open_tool_db(&Options::default(), temp.path()).unwrap();
+        let cf = db.cf_handle("addr_index").unwrap();
+        db.put_cf(&cf, b"aD123", [0u8; 49]).unwrap();
+        db.flush_cf(&cf).unwrap();
+        let props = db
+            .property_value_cf(&cf, "rocksdb.aggregated-table-properties")
+            .unwrap()
+            .unwrap();
+        assert!(props.contains("filter block size="), "{props}");
+        assert!(!props.contains("filter block size=0;"), "{props}");
+
+        // The property tells them apart: a default-options flush has no filter.
+        let plain = tempfile::TempDir::new().unwrap();
+        let db = DB::open_cf(&o, plain.path(), ["addr_index"]).unwrap();
+        let cf = db.cf_handle("addr_index").unwrap();
+        db.put_cf(&cf, b"aD123", [0u8; 49]).unwrap();
+        db.flush_cf(&cf).unwrap();
+        let props = db
+            .property_value_cf(&cf, "rocksdb.aggregated-table-properties")
+            .unwrap()
+            .unwrap();
+        assert!(props.contains("filter block size=0;"), "{props}");
+    }
 }
