@@ -26,10 +26,15 @@ pub struct PriceData {
     pub stale: bool,
 }
 
+/// Raised from 60 s: the CoinGecko demo key allows 10,000 successful calls a month.
+/// 60 s alone is 43,200; 600 s is 4,320, plus 2,880 from the 900 s fiat sampler.
+/// Cost: the live price is up to 10 min old.
+const PRICE_TTL: Duration = Duration::from_secs(600);
+
 /// GET /api/v2/price
 /// Returns current PIVX price in USD, EUR, and BTC
 ///
-/// **CACHED**: 60 second TTL (CoinGecko rate limit protection)
+/// **CACHED**: `PRICE_TTL`
 pub async fn price_v2(
     Extension(cache): Extension<Arc<CacheManager>>,
     Extension(db): Extension<Arc<rocksdb::DB>>,
@@ -37,10 +42,10 @@ pub async fn price_v2(
     // The fallback runs inside the cached compute: an uncached failure made every
     // request queue on the single-flight lock and re-fetch, ~420 ms each, which
     // kept CoinGecko answering 429 (2,416 failures per 5,513 requests in 1 h).
-    // Cost: with a stored rate, a recovered source shows up to 60 s late.
+    // Cost: with a stored rate, a recovered source shows up to `PRICE_TTL` late.
     let cache2 = Arc::clone(&cache);
     let result = cache
-        .get_or_compute("price:latest", Duration::from_secs(60), || async move {
+        .get_or_compute("price:latest", PRICE_TTL, || async move {
             match fetch_price().await {
                 Ok(p) => Ok(p),
                 Err(e) => {

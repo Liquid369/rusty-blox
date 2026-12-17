@@ -86,7 +86,7 @@ const GROUPS = [
       { m: 'GET', p: '/analytics/treasury', d: 'Historical superblock payouts.', ttl: '300s' },
       { m: 'GET', p: '/analytics/snapshots', q: 'hours(1..8760)', d: 'Hourly monitor samples: masternode count, mempool, shield supply.', ttl: '300s' },
       { m: 'GET', p: '/moneysupply', d: 'Total/transparent/shield supply.', ttl: '300s' },
-      { m: 'GET', p: '/price', d: 'Live PIVX price {usd, eur, btc} (extension; Blockbook clients use /tickers).', ttl: '60s' },
+      { m: 'GET', p: '/price', d: 'Live PIVX price {usd, eur, btc} (extension; Blockbook clients use /tickers).', ttl: '600s' },
       { m: 'GET', p: '/search/{query}', d: 'Classifier: height, block hash, txid, address, or xpub.', ttl: '' },
       { m: 'GET', p: '/mempool', d: 'Pending tx snapshot with sizes and fees.', ttl: '' },
     ],
