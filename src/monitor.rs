@@ -205,6 +205,17 @@ fn get_db_chain_tip(db: &Arc<DB>) -> Result<ChainTip, Box<dyn std::error::Error>
     Err("Block hash not found for current height".into())
 }
 
+/// Client for the two verbosity-2 `getblock` calls made before any write. A bare
+/// `Client::new()` has no timeout: a node that accepts and never answers hung
+/// catch-up forever with no Err, so the tip froze silently. The Err stops catch-up
+/// at the last good height and retries next poll. 60 s: far above the 5 s warn.
+static NODE_RPC_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .expect("failed to build node RPC client")
+});
+
 /// Phase 1a: Fetch block data from RPC (without indexing)
 /// Returns parsed block JSON for later processing
 async fn fetch_block_data(height: i32) -> Result<FetchedBlock, Box<dyn std::error::Error>> {
@@ -215,7 +226,7 @@ async fn fetch_block_data(height: i32) -> Result<FetchedBlock, Box<dyn std::erro
     let user = config.get_string("rpc.user")?;
     let pass = config.get_string("rpc.pass")?;
 
-    let client = reqwest::Client::new();
+    let client = &*NODE_RPC_CLIENT;
 
     // Get block hash at this height. Async helper (carries its own timeout)
     // instead of a detached thread::spawn + recv_timeout that leaked a thread
@@ -437,11 +448,15 @@ async fn index_block_from_rpc(
     let user = config.get_string("rpc.user")?;
     let pass = config.get_string("rpc.pass")?;
 
+    // ponytail: untimed on purpose. The prev-tx fallback below skips the input on
+    // any RPC Err after this block's outputs are written, so a timeout there would
+    // commit the block with a spend missing. A hang stalls visibly instead. Upgrade:
+    // make that fallback abort the block before any write, then time it out too.
     let client = reqwest::Client::new();
 
     // Use verbosity=2 for full block data with all transactions
     // This is more efficient than fetching each TX separately
-    let response = client
+    let response = NODE_RPC_CLIENT
         .post(&url)
         .basic_auth(&user, Some(&pass))
         .json(&serde_json::json!({
