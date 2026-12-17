@@ -16,9 +16,9 @@ pub fn addr_index_block_options(b: &mut BlockBasedOptions) {
     b.set_whole_key_filtering(true);
 }
 
-/// Opens an existing DB read-write with every CF it has, for maintenance tools.
-/// ponytail: only addr_index gets the server's options; the other CFs keep the
-/// defaults the tools always used.
+/// Read-write opener for tools: every CF the DB has, so recovery can run.
+/// ponytail: only addr_index gets the server's table options and prefix extractor;
+/// other CFs keep Options::default(), so `blocks` opens leveled, not universal.
 pub fn open_tool_db<P: AsRef<std::path::Path>>(
     opts: &Options,
     path: P,

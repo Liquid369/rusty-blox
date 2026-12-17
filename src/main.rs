@@ -664,8 +664,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "addr_index" => {
                 // Address index: High read volume, prefix scans (by address)
                 cf_opts.set_prefix_extractor(rocksdb::SliceTransform::create_fixed_prefix(1)); // 'a' prefix
-                cf_opts.optimize_for_point_lookup(512); // Larger bloom filter for addresses (512MB)
-                                                        // More aggressive caching for frequently accessed addresses
+                                                                                               // Only its memtable settings survive: the table factory below replaces
+                                                                                               // its cache and bloom.
+                cf_opts.optimize_for_point_lookup(512);
 
                 // set_block_based_table_factory below discards optimize_for_point_lookup's
                 // filter, so every absent-address Get read a ~300 KB data block per L0 file.

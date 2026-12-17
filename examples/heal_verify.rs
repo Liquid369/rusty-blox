@@ -8,7 +8,7 @@
 //! backend NOT running (single-writer lock):
 //!   cargo +1.88.0 run --release --offline --locked --example heal_verify
 
-use rocksdb::{ColumnFamilyDescriptor, Options, DB};
+use rocksdb::Options;
 use std::sync::Arc;
 
 const TXID_DISPLAY: &str = "6d04c36f3f6f4adaf55ce658169d67327c4b56fe172cc5b7d2ad6e8a24d4cded";
@@ -20,14 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut db_opts = Options::default();
     db_opts.create_if_missing(false);
-    let mut cfds = vec![ColumnFamilyDescriptor::new("default", Options::default())];
-    for name in rustyblox::COLUMN_FAMILIES {
-        cfds.push(ColumnFamilyDescriptor::new(
-            name.to_string(),
-            Options::default(),
-        ));
-    }
-    let db = Arc::new(DB::open_cf_descriptors(&db_opts, &db_path, cfds)?);
+    let db = Arc::new(rustyblox::db_utils::open_tool_db(&db_opts, &db_path)?);
     let cf = db.cf_handle("transactions").unwrap();
 
     // Historic records are internal-keyed (reversed display); live-tip records are
