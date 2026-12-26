@@ -17,7 +17,7 @@ prometheus \
   --config.file="$OPS_DIR/prometheus/prometheus.yml" \
   --storage.tsdb.path="$DATA_DIR" \
   --storage.tsdb.retention.time=30d \
-  --web.listen-address=:9091 \
+  --web.listen-address=127.0.0.1:9091 \
   --web.enable-lifecycle
 
 # If prometheus not found:

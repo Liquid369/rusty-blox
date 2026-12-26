@@ -1,6 +1,8 @@
 #!/bin/bash
 # Start Grafana for rusty-blox monitoring on port 3002
 
+: "${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD before starting Grafana}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPS_DIR="$SCRIPT_DIR"
 DATA_DIR="$OPS_DIR/grafana/data"
@@ -18,7 +20,7 @@ echo "   Logs: $LOGS_DIR"
 echo ""
 echo "   Login at: http://localhost:3002"
 echo "   Username: admin"
-echo "   Password: admin (change on first login)"
+echo "   Password: \$GRAFANA_ADMIN_PASSWORD (first start only; kept in $DATA_DIR after)"
 echo ""
 
 # Check if grafana is installed
@@ -47,6 +49,10 @@ if [ ! -f "$GRAFANA_CONFIG" ]; then
     touch "$GRAFANA_CONFIG"
 fi
 
+# Env, not cfg: arguments. cfg: puts the password in `ps`, and an inherited
+# GF_SERVER_HTTP_ADDR would override a cfg:default bind address.
+GF_SECURITY_ADMIN_PASSWORD="$GRAFANA_ADMIN_PASSWORD" \
+GF_SERVER_HTTP_ADDR=127.0.0.1 \
 grafana-server \
   --homepath="$GRAFANA_HOME" \
   --config="$GRAFANA_CONFIG" \
@@ -55,7 +61,6 @@ grafana-server \
   cfg:default.paths.provisioning="$PROVISIONING_DIR" \
   cfg:default.server.http_port=3002 \
   cfg:default.security.admin_user=admin \
-  cfg:default.security.admin_password=rustyblox_admin \
   cfg:default.analytics.reporting_enabled=false \
   cfg:default.analytics.check_for_updates=false
 

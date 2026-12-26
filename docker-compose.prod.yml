@@ -18,6 +18,7 @@ services:
     environment:
       - RUST_LOG=info
       - RUST_BACKTRACE=0
+      - RUSTYBLOX_BIND=0.0.0.0  # container-internal; "ports" decides host exposure
     restart: always
     deploy:
       resources:

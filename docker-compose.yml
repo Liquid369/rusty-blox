@@ -15,6 +15,7 @@ services:
     environment:
       - RUST_LOG=info
       - RUST_BACKTRACE=1
+      - RUSTYBLOX_BIND=0.0.0.0  # container-internal; "ports" decides host exposure
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3005/api/v2/health"]
@@ -44,7 +45,7 @@ services:
     image: prom/prometheus:latest
     container_name: rustyblox-prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"  # no auth of its own
     volumes:
       - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -61,10 +62,12 @@ services:
     image: grafana/grafana:latest
     container_name: rustyblox-grafana
     ports:
-      - "3000:3000"
+      # Docker-published ports bypass ufw, so loopback is the only thing keeping
+      # the admin login off the network. Remote access: ssh -L 3000:127.0.0.1:3000.
+      - "127.0.0.1:3000:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro

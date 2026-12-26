@@ -6,6 +6,7 @@
 
 ```bash
 cd ops/
+echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> .env   # once; every docker-compose command reads it
 docker-compose up -d
 ```
 
@@ -31,7 +32,7 @@ Metrics are exposed on the API port: `http://localhost:3005/metrics`
 1. Open http://localhost:3002
 2. Login with:
    - Username: `admin`
-   - Password: `rustyblox_admin`
+   - Password: the `GRAFANA_ADMIN_PASSWORD` set at first start
 3. Navigate to **Dashboards** → **rusty-blox** folder
 4. Open **"rusty-blox Monitoring - Improved"**
 
