@@ -159,7 +159,8 @@ pass = "your_secure_rpc_password"
 # ops/nginx-rustyblox.conf reverse-proxies to 127.0.0.1:3005 and every edge control
 # (rate limits, method allow-list, /metrics + /cache/stats blocking) assumes the
 # backend is NOT directly reachable. Use 0.0.0.0 only if the host firewall blocks
-# this port and you intend to expose it (e.g. containerized without a proxy).
+# this port and you intend to expose it. The compose files override this with
+# RUSTYBLOX_BIND, because loopback inside a container is unreachable.
 host = "127.0.0.1"
 port = 3005
 

@@ -269,9 +269,13 @@ async fn start_web_server(
     let cache_manager = Arc::new(CacheManager::new());
 
     // Get server configuration
-    let server_host = config
-        .get_string("server.host")
-        .unwrap_or_else(|_| "0.0.0.0".to_string());
+    // RUSTYBLOX_BIND is set by the compose files: loopback inside a container is
+    // unreachable from the frontend container and from published ports.
+    let host = std::env::var("RUSTYBLOX_BIND")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .or_else(|| config.get_string("server.host").ok());
+    let bind_ip = rustyblox::config::bind_ip(host.as_deref());
     let server_port: u16 = config.get_int("server.port").unwrap_or(3005) as u16;
 
     // Configure CORS (P2-1). This is a read-only PUBLIC block explorer, so we
@@ -325,15 +329,9 @@ async fn start_web_server(
         .route("/api/{*rest}", any(api_not_found))
         .route("/api/v2/status", get(status_v2))
         .route("/api/v2/health", get(health_check_v2))
-        // NOTE (P3-3): /api/v2/cache/stats and /metrics (below) are operational
-        // endpoints exposed on the same PUBLIC listener as the explorer API.
-        // They leak no secrets but do expose internal cache/runtime detail. The
-        // reverse proxy (frontend-legacy/nginx.conf) only forwards /api/ and
-        // /ws/, so /metrics is NOT reachable through the public vhost; restrict
-        // /api/v2/cache/stats at the proxy too if it must stay private. A future
-        // hardening step is to bind these behind a separate admin listener /
-        // config flag; left as a deliberate TODO to avoid breaking Prometheus
-        // scraping which targets this port directly.
+        // /api/v2/cache/stats and /metrics (below) share this listener because
+        // Prometheus scrapes it directly. They hold no secrets; both shipped nginx
+        // configs keep them off the public vhost. Upgrade path: an admin listener.
         .route("/api/v2/cache/stats", get(cache_stats_v2)) // Cache statistics endpoint
         .route("/api/v2/search/{query}", get(search_v2))
         .route("/api/v2/mempool", get(mempool_v2))
@@ -455,20 +453,7 @@ async fn start_web_server(
         .layer(axum::extract::Extension(broadcaster))
         .layer(axum::extract::Extension(gov_stores));
 
-    // Parse host IP
-    let host_parts: Vec<u8> = server_host
-        .split('.')
-        .filter_map(|s| s.parse().ok())
-        .collect();
-
-    let addr = if host_parts.len() == 4 {
-        SocketAddr::from((
-            [host_parts[0], host_parts[1], host_parts[2], host_parts[3]],
-            server_port,
-        ))
-    } else {
-        SocketAddr::from(([0, 0, 0, 0], server_port))
-    };
+    let addr = SocketAddr::new(bind_ip, server_port);
 
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
