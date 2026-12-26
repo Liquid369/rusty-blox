@@ -31,17 +31,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(2);
     init_global_config()?;
-    // Only Lane I writing the real keyspace rebuilds what this deletes. In any other
-    // mode the days stay missing from the charts until a full re-enrich.
-    if !analytics_live::is_enabled() || analytics_live::shadow_mode() {
+    let config = get_global_config();
+    // Lane R restores the staker, address and orphan fields for R_DAYS only; older
+    // rebuilt days would keep them at zero.
+    if days == 0 || days as i64 > analytics_live::R_DAYS {
+        return Err(format!("refusing: days must be 1 to {}", analytics_live::R_DAYS).into());
+    }
+    // Only a running Lane I writing the real keyspace rebuilds what this deletes. In
+    // any other mode the days stay missing from the charts until a full re-enrich.
+    if !analytics_live::is_enabled()
+        || analytics_live::shadow_mode()
+        || !config.get_bool("sync.auto_start").unwrap_or(true)
+    {
         return Err(format!(
-            "refusing: set {} = true and {} = false first, or the deleted days are never rebuilt",
+            "refusing: set {} = true, {} = false and sync.auto_start = true first, or the deleted days are never rebuilt",
             analytics_live::FLAG_KEY,
             analytics_live::SHADOW_FLAG_KEY
         )
         .into());
     }
-    let db_path = get_db_path(get_global_config())?;
+    // The flags above describe config.toml's own DB, not one named by DB_PATH.
+    let db_path = get_db_path(config)?;
+    if db_path != config.get_string("paths.db_path")? {
+        return Err(
+            "refusing: DB_PATH differs from paths.db_path; run from the directory of \
+                    the deployment that owns the DB"
+                .into(),
+        );
+    }
     let mut opts = rocksdb::Options::default();
     opts.create_if_missing(false);
     let db = Arc::new(rustyblox::db_utils::open_tool_db(&opts, &db_path)?);
