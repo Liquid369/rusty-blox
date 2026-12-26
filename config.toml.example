@@ -25,8 +25,7 @@ pivx_data_dir = "/path/to/PIVX"
 # the daemon is running (avoids read locks). Recreated as needed.
 block_index_copy_dir = "/tmp/pivx_block_index_current"
 
-# Where to copy PIVX Core's chainstate LevelDB (only used by the optional
-# chainstate-based UTXO verification path; see use_chainstate_for_utxos).
+# Copy of PIVX Core's chainstate LevelDB, read by the import-chainstate tool only.
 chainstate_copy_dir = "/tmp/pivx_chainstate_current"
 
 # Directory the web server serves the built frontend from.
@@ -35,16 +34,19 @@ chainstate_copy_dir = "/tmp/pivx_chainstate_current"
 frontend_dist = "frontend/dist"
 
 [sync]
-# Resync mode: clear all databases and rebuild from scratch on the next start.
+# Resync mode: clear the main database and rebuild it. Runs on EVERY start and sync
+# retry while true, so set it back to false. gov.db is not touched.
 resync = false
 
 # Start the sync service automatically on launch.
-# false = start the web server in read-only mode against the existing DB.
+# false = serve the existing DB without following the chain. The DB is still opened
+# read-write, and the fiat sampler and governance poller still write.
 auto_start = true
 
 # Blocks that must be indexed before the web server starts. The default is
-# fine for mainnet. Drop it on a fresh testnet or regtest chain, which sits
-# below 1000 for a while and would otherwise never serve.
+# fine for mainnet. Drop it on a fresh testnet, which sits below 1000 for
+# a while and would otherwise never serve. Testnet also needs the environment
+# variable RUSTYBLOX_NETWORK=testnet6; regtest is not supported.
 min_blocks_to_serve = 1000
 
 # Fast sync: skip UTXO tracking during the initial sync for a large speedup.
@@ -55,10 +57,8 @@ fast_sync = true
 # lookups + balances). Recommended: true for an explorer.
 enrich_addresses = true
 
-# UTXO/balance source of truth. The default (false) = transaction-based enrichment
-# scans all transparent history and is what the explorer relies on. Setting this
-# true reads Core's chainstate, which only holds CURRENT unspent outputs (no
-# history) — useful for VERIFICATION, not as the primary source. Recommended: false.
+# Has no effect: the current address index needs the transaction-based path, so true
+# only logs a warning. To compare with Core, use the import-chainstate tool.
 use_chainstate_for_utxos = false
 
 # Use PIVX Core's block index to resolve transaction heights before enrichment.
@@ -81,7 +81,7 @@ validate_offset_indexing = false
 
 # Live orphan discovery: tail Core's blk*.dat files to capture side-branch/stale
 # blocks the RPC tip-poll misses, into the private tail_blocks/tail_meta CFs.
-# Pure observer — makes ZERO canonical writes (see DESIGN-live-orphan-capture.md).
+# Pure observer: makes ZERO canonical writes.
 # Opt-in; default false. When off, the two private CFs are created empty and unused.
 live_tail_blkfiles = false
 
@@ -89,7 +89,7 @@ live_tail_blkfiles = false
 # the monitor connects blocks (incremental Lane I + window Lane R), instead of only
 # at full-enrich time. Opt-in; default false. Activates only AFTER a full enrich
 # sets the live-ready gate (a degraded restart rebuild keeps it dark, since its
-# join fields are zeroed). See DESIGN-live-analytics-update.md.
+# join fields are zeroed).
 live_analytics = false
 # Phase-0 shadow mode (default true): write shadow_tx_day:<date> blobs and leave
 # the real analytics_tx_day:<date> untouched, for diffing against a full enrich
@@ -116,12 +116,12 @@ analytics_recompute_enabled = false
 analytics_recompute_interval_blocks = 60
 
 [rocksdb]
-# Memtable RAM. db_write_buffer_size is a HARD global ceiling across ALL column
-# families; write_buffer_size x max_write_buffer_number is only the per-CF shape.
+# Memtable RAM. db_write_buffer_size is the total across ALL column
+# families that triggers a flush; write_buffer_size x max_write_buffer_number is only the per-CF shape.
 write_buffer_size = 256              # MB per column family
 max_write_buffer_number = 4
 min_write_buffer_number_to_merge = 2
-db_write_buffer_size = 1024          # MB global memtable ceiling (0 = unlimited)
+db_write_buffer_size = 1024          # MB global memtable flush threshold (0 = off)
 max_total_wal_size = 2048            # MB of live WAL before the CFs pinning the oldest WAL are flushed; keeps restart replay near this size (0 = RocksDB default, ~34 GB)
 block_cache_size = 512               # MB shared read cache
 
@@ -149,8 +149,9 @@ enable_write_thread_adaptive_yield = true
 addr_index_filter_rewrite = false
 
 [rpc]
-# PIVX Core RPC connection (must match your pivx.conf).
-host = "http://127.0.0.1:51472"
+# PIVX Core RPC connection (must match your pivx.conf). The port is the node's
+# rpcport, not its P2P port. Core defaults: mainnet 51473, testnet 51475.
+host = "http://127.0.0.1:51473"
 user = "your_rpc_username"
 pass = "your_secure_rpc_password"
 
@@ -165,7 +166,8 @@ host = "127.0.0.1"
 port = 3005
 
 # Allowed WebSocket origins, comma-separated (e.g. "https://explorer.example.com").
-# Leave empty to apply the default same-origin policy.
+# Leave empty for the default: same host, loopback origins, and clients that send no
+# Origin header (non-browsers).
 ws_allowed_origins = ""
 
 
@@ -187,9 +189,9 @@ reresolve_heightless = false
 delete_stub_txs = false
 
 [price]
-# Optional free CoinGecko demo key (coingecko.com/en/api). Keyless
-# /simple/price is blocked; without a key the live price falls back to
-# CoinPaprika and the fiat backfill (market_chart) may fail.
+# Optional free CoinGecko demo key (coingecko.com/en/api). CoinGecko may refuse or
+# rate-limit keyless calls depending on the server's IP; the live price then falls
+# back to CoinPaprika and the fiat backfill (market_chart) may fail.
 # coingecko_api_key = ""
 # Daily fiat-rate sampler for /tickers + balancehistory rates (default true).
 # fiat_sampler = true

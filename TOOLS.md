@@ -9,7 +9,8 @@ cargo run --release --bin <tool-name> -- [args]      # always use --release
 
 **DB path:** every tool resolves the RocksDB path from **`config.toml`**
 (`paths.db_path`), so run each from the repo root (where `config.toml` lives); no
-hardcoded paths. To point a tool at a different DB without editing config, set
+hardcoded paths. `inspect-leveldb` is the exception: it takes a LevelDB path as
+its argument or in `LEVELDB_PATH`. To point a tool at a different DB without editing config, set
 `DB_PATH`:
 
 ```bash
@@ -17,8 +18,8 @@ DB_PATH=/srv/rustyblox/data/blocks.db cargo run --release --bin <tool>
 ```
 
 **Safety:**
-- **Read-only** tools open RocksDB as a *secondary* instance, safe to run **while
-  the explorer is running**.
+- **Read-only** tools open RocksDB read-only or as a *secondary* instance, safe to
+  run **while the explorer is running**.
 - **Read-write (RW)** tools take the RocksDB lock: **stop the backend first**, and
   back up the DB before maintenance.
 
@@ -38,15 +39,17 @@ the feature (existing orphans are unmarked until this runs). Idempotent. Afterwa
 the live tail-only path maintains it automatically.
 
 ### `reset-live-watermark [days=2]` - repair a stale/partial live window *(RW, backend stopped)*
-Deletes the last `N` calendar days' `analytics_tx_day` blobs + their difficulty/
-interval side keys, prunes their treasury, and resets `analytics_live_height` so
-Lane I rebuilds those days completely on the next tick. Use when the watermark
-ended up ahead of actual coverage (e.g. a day shows too few `blocks` and drops off
-the chart).
+Deletes the last `N` calendar days' `analytics_tx_day` blobs and their difficulty/
+interval side keys, and resets `analytics_live_height` so Lane I rebuilds those days
+on the next tick. Treasury data is not touched. **Only with
+`sync.live_analytics = true` and `live_analytics_shadow = false`:** otherwise
+nothing rebuilds the deleted days and they stay missing from the charts until a full
+re-enrich. Use when the watermark ended up ahead of actual coverage (e.g. a day shows
+too few `blocks` and drops off the chart).
 
 ### `live-debug` - dump live-analytics state *(read-only)*
 Prints `sync_height`, the live watermark, the ready/complete flags, the
-`analytics_tx_days` index tail, and recent day blobs. First stop when the analytics
+`analytics_tx_days` index tail, and four fixed day blobs (2026-06-17 to 20). First stop when the analytics
 look frozen or wrong.
 
 ---
@@ -56,38 +59,47 @@ look frozen or wrong.
 ### `rebuild-address-index` - clear + rebuild the address index *(RW, backend stopped, ~10–30 min)*
 Clears the old index and rebuilds it via the canonical `enrich_addresses` module
 (Pass 1 finds spent outputs, Pass 2 indexes only unspent), so it stays consistent
-with normal sync. Use after an enrichment-logic change, index corruption, or
+with normal sync. It exits without waiting for the daily analytics pass, so the
+charts need a full re-enrich by the explorer afterwards. Use after an enrichment-logic change, index corruption, or
 balance drift across many addresses.
 
 ### `import-chainstate` - verify balances vs PIVX Core *(RW)*
-Imports and verifies UTXO balances from Core's chainstate LevelDB, the
-ground-truth balance check.
+Compares explorer balances with a prepared copy of Core's chainstate LevelDB
+(`paths.chainstate_copy_dir`). Does not change explorer balances, but takes the DB
+lock: stop the backend.
 
-### `diagnose-address [ADDRESS]` - deep address analysis *(read-only)*
-Dumps an address's UTXOs, tx history, and balance, with an external-explorer
-comparison. Use to troubleshoot a specific balance discrepancy.
+### `diagnose-address [ADDRESS]` - deep address analysis *(backend stopped)*
+Dumps an address's UTXOs, tx history, and balance. Writes nothing, but opens the
+DB read-write, so it needs the lock. Use to troubleshoot a specific balance discrepancy.
 
 ---
 
 ## Heights & orphans
 
-### `revalidate-heights` / `validate-all-tx-heights` - re-validate tx heights *(RW)*
-Re-validate every transaction's height against the canonical chain (fixes stale /
-height-0 / orphaned heights after a reorg or interrupted sync).
+All three write heights: back up first. None proves that a tx belongs to its block.
+Core's block index is read from the macOS default path only.
 
-### `mark-orphaned-zero-height` - mark height=0 txs as orphaned (-1) *(RW)*
+### `revalidate-heights` - reset heights from the local `B` index *(RW)*
+Uses the local per-height tx lists, so a wrong `B` entry gives a wrong height.
 
-### `count-orphans` - orphan diagnostics *(read-only)*
-Count orphaned blocks/transactions and assess reorg impact. (`analyze-orphans`
-lives in the `tools/diagnostics/` sub-crate, see below.)
+### `validate-all-tx-heights` - orphan-mark impossible heights *(RW)*
+Sets -1 on records whose height is unresolved or not in Core's chain. Never assigns a
+correct height: do not run it to fix -1 records.
+
+### `mark-orphaned-zero-height` - resolve height=0 txs *(RW)*
+Writes the height found in the local `B` index, or -1 if there is none.
+
+### `count-orphans` - orphan count for one address *(read-only)*
+Counts orphaned transactions of a hardcoded test address. (`analyze-orphans` lives in
+the `tools/diagnostics/` sub-crate, see below.)
 
 ---
 
 ## Sync validation
 
 ### `validate-sync` - full sync validation *(read-only)*
-Verifies tx counts, block-height coverage, address-index completeness, orphan
-counts, and samples addresses against external explorers. Run after the initial
+Reports tx counts, the address-index marker and orphan
+counts, and compares one fixed address's transaction count with explorer.pivx.org. Run after the initial
 sync, after any maintenance tool, and periodically as a production health check.
 
 ---
@@ -96,15 +108,18 @@ sync, after any maintenance tool, and periodically as a production health check.
 
 | Tool | Purpose |
 |---|---|
-| `check-db` | DB integrity / height + chain-state sanity (first-line troubleshooting) |
+| `check-db` | chain state, sample heights and record counts (first-line look, not an integrity check) |
 | `db-query <spent\|find-spender> <txid> <vout>` | look up a spent-UTXO undo record |
-| `db-marker <get\|clear> <marker>` / `db-marker set-height <marker> <i32>` | read/write a `chain_state` marker (e.g. `address_index_complete`) |
-| `inspect-leveldb` | inspect PIVX Core's block-index LevelDB (cross-validation) |
+| `inspect-leveldb` | inspect a **copy** of PIVX Core's block-index LevelDB; it takes the LevelDB lock, so not the live one |
+
+`db-marker <get|clear> <marker>` and `db-marker set-height <marker> <i32>` read or
+write a `chain_state` marker (e.g. `address_index_complete`). *(RW, backend
+stopped, even for `get`)*
 
 Additional ad-hoc diagnostics live in the nested `tools/diagnostics/` sub-crate
-(`verify-txid-format`, `diagnose-tx`, `find-xpub-address`, `analyze-orphans`,
-`trace-xpub`); run them from there:
-`cd tools/diagnostics && cargo run --release --bin <name>`.
+(`verify-txid-format`, `diagnose-tx`, `find-xpub-address`, `analyze-orphans`). Run
+them from the repo root, where `config.toml` is:
+`cargo run --release --manifest-path tools/diagnostics/Cargo.toml --bin <name>`.
 
 ---
 
@@ -124,26 +139,27 @@ troubleshooting: README, "Governance vote log".
 ## Migration & export
 
 ### `backfill-offsets` - backfill offset mappings from Core LevelDB *(RW, one-time)*
-Reads offset mappings from PIVX's block index into the RocksDB `blocks` CF.
+Reads offset mappings from PIVX's block index into the RocksDB `chain_metadata` CF.
+Reads Core from the macOS default path only.
 Prerequisite: Core synced with the block index available. Consider a full resync
 as an alternative.
 
-### `export-txids` - export the txid set *(read-only)*
-`cargo run --release --bin export-txids > txids.txt`
+### `export-txids` - export one address's txids *(read-only)*
+Writes the txids of a hardcoded test address to `/tmp/our_txids.txt`.
 
 ---
 
 ## Testing
 
-### `test-parser` - transaction parser regression test *(read-only)*
-Exercises coinbase / regular / Sapling-shielded / multi-IO / edge-case
-deserialization. Run after parser changes.
+### `test-parser` - parse one known transaction *(read-only)*
+Parses one hardcoded mainnet tx from the DB and prints the result. Exits 0 even on a
+parse error, so read the output. The unit tests are the regression suite.
 
 ---
 
 ## Re-enabling a flag-gated feature
 
-Both new features are **off by default** in `config.toml`:
+Both are **off by default** in `config.toml`:
 
 - `sync.live_analytics` - the live daily-analytics updater. Activates only after a
   full enrich sets `analytics_live_ready`. Run `build-orphan-index` once for the

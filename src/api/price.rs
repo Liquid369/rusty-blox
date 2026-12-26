@@ -1,9 +1,9 @@
 // Price API Endpoints
 //
-// Live PIVX price (USD, EUR, BTC). CoinGecko first (keyless /simple/price was
-// closed ~2026-09-29; set price.coingecko_api_key to a free demo key), then
+// Live PIVX price (USD, EUR, BTC). CoinGecko first (keyless calls may be
+// refused by IP; price.coingecko_api_key takes a free demo key), then
 // CoinPaprika (keyless). On total failure /price serves the tickers store's
-// latest day flagged stale, never zeros.
+// latest day flagged stale, or 503 when the store is empty.
 
 use axum::{http::StatusCode, Extension, Json};
 use serde::{Deserialize, Serialize};

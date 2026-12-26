@@ -38,44 +38,80 @@ Vue frontend with a full analytics suite.
   automatically)
 - A synced **PIVX Core** node on the same machine, with RPC enabled and
   readable `blocks/` data (blk files + LevelDB block index)
-- Clang, CMake (for RocksDB/LevelDB bindings)
-- Node 20.19+ (only if rebuilding the frontend)
+- Clang, CMake (for RocksDB/LevelDB bindings); on Debian/Ubuntu also
+  `libclang-dev pkg-config libssl-dev`
+- Node 20.19+ or 22.12+ (to build the frontend)
 
 ## Quick start
 
 ```bash
 # 1. Configure
 cp config.toml.example config.toml
-#    set [rpc] host/user/pass to match your pivx.conf,
-#    and [paths] blk_dir to your PIVX blocks directory
+#    set [rpc] host/user/pass to match your pivx.conf (port = the node's rpcport;
+#    Core defaults: 51473 mainnet, 51475 testnet),
+#    [paths] blk_dir to your PIVX blocks directory and pivx_data_dir to its parent
 
-# 2. Build and run (initial sync, then serves the API + frontend)
+# 2. Build the frontend first: the backend looks for it only at startup
+(cd frontend && npm ci && npm run build)
+
+# 3. Build and run (initial sync, then serves the API + frontend)
 cargo build --release
 ./target/release/rustyblox
-
-# 3. Build the frontend once (served by the backend on the same port)
-cd frontend && npm ci && npm run build
 ```
 
 The explorer listens on `http://localhost:3005` (configurable via
 `[server]` in `config.toml`) and serves both the API and the built frontend.
 
+Testnet: set `RUSTYBLOX_NETWORK=testnet6` in the environment (in Docker, under
+`environment:` of the `rustyblox` service). Regtest is not supported.
+
 ## Docker
 
-```bash
-cp config.toml.example config.toml   # edit RPC credentials first
-touch .env && chmod 600 .env
-echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> .env
-docker compose up -d                  # backend + frontend + monitoring
-```
+The compose stack runs the backend, the previous UI (`frontend-legacy/`), and
+Prometheus + Grafana. The PIVX node is not included.
 
-The explorer is on port 3002. The raw API (`:3005`), Grafana (`:3000`) and
-Prometheus (`:9090`) listen on 127.0.0.1 only; reach them remotely over an SSH tunnel. An existing `grafana-data` volume keeps the password
-it was created with, so change an old `admin` login in Grafana itself.
+1. `cp config.toml.example config.toml`, then set for the container:
+   - `[paths]`: `db_path = "/data/blocks.db"`, `blk_dir = "/pivx/blocks"`,
+     `pivx_data_dir = "/pivx"`.
+   - `[rpc] host`: an address the container can reach. `127.0.0.1` is the
+     container itself; Docker Desktop offers `http://host.docker.internal:<rpcport>`.
+     On Linux, `rpcbind` and `rpcallowip` in `pivx.conf` must admit the Docker network.
+2. Mount the node's data directory. The initial sync reads its block files, and
+   neither compose file mounts them. In `docker-compose.override.yml`:
+   ```yaml
+   services:
+     rustyblox:
+       volumes:
+         - /path/to/.pivx:/pivx:ro
+   ```
+   The container runs as uid 1000, which needs read access there and write
+   access to `./data`.
+3. In `ops/prometheus/prometheus.yml` (prod compose: `/etc/rustyblox/prometheus.yml`), change the `rustyblox` target from
+   `localhost:3005` to `rustyblox:3005`. `localhost` is the Prometheus container.
+4. Set a Grafana password and start:
+   ```bash
+   touch .env && chmod 600 .env
+   echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> .env
+   docker compose up -d
+   ```
 
-`docker-compose.prod.yml` adds resource limits, log rotation, a
-localhost-bound API (nginx is the public entry point) and localhost-bound
-Prometheus/Grafana. See `ops/` for the native monitoring stack.
+The explorer is on port 3002, including `/api` and `/websocket`. The raw API
+(`:3005`), Grafana (`:3000`) and Prometheus (`:9090`) listen on 127.0.0.1 only;
+reach them remotely over an SSH tunnel. An existing `grafana-data` volume keeps
+the password it was created with, so change an old `admin` login in Grafana
+itself. Import `ops/grafana/dashboards/rustyblox-improved.json` by hand; this
+stack does not mount the dashboards or `alerts.yml`, so no alerts run.
+
+`docker-compose.prod.yml` adds resource limits and log rotation, serves the UI on
+port 80, and reads `config.toml`, `prometheus.yml` and `grafana/` (provisioning) from
+`/etc/rustyblox`. Create those first, make `/var/rustyblox/data` writable by uid 1000,
+and replace `monitoring.yourdomain.com` in the file. An override file is not picked up with `-f`, so pass both:
+`docker compose -f docker-compose.prod.yml -f docker-compose.override.yml up -d`.
+It publishes 443, but the bundled nginx has no TLS listener: terminate TLS in
+front of it, drop the `443:443` line if that runs on the same host, and set
+`set_real_ip_from` / `real_ip_header` in `frontend-legacy/nginx.conf`, or all visitors
+share one IP's rate and connection limits. The public instance runs bare-metal behind `ops/nginx-rustyblox.conf`.
+See `ops/README.md` for monitoring.
 
 ## API overview
 
@@ -89,19 +125,21 @@ Blockbook v2 drop-in (`/api/v2/...`):
 | `tx/{txid}`, `tx-specific/{txid}`, `/api/rawtx/{txid}`, `sendtx` (GET/POST) | transactions, broadcast |
 | `address/{addr}`, `utxo/{addr}`, `xpub/{xpub}`, `balancehistory/{addr}` | addresses, wallets (live mempool overlays) |
 | `mempool`, `mempool/{txid}` | unconfirmed transactions |
-| `estimatefee/{blocks}` | fee estimate |
-| `tickers`, `tickers-list`, `multi-tickers/` | fiat rates, sampled every 15 min (disable via `[price] fiat_sampler = false`) |
-| `mncount`, `mnlist`, `budgetinfo`, `budgetprojection`, `budgetvotes/{name}`, `budgetvotecounts`, `budgetpayouts?sb=` | masternodes, governance |
+| `estimatefee/{blocks}`, `feestats/{height\|hash}` | fee estimate, per-block fee stats |
+| `tickers`, `tickers-list`, `multi-tickers/` | daily fiat rates, today's refreshed every 15 min, mainnet only (disable via `[price] fiat_sampler = false`) |
+| `price`, `moneysupply`, `block-stats/{count}` | live price, supply, recent block stats (PIVX extension) |
+| `mncount`, `mnlist`, `relaymnb/{hex}` | masternodes |
+| `budgetinfo`, `budgetprojection`, `finalizedbudgets`, `budgetvotes/{name}`, `budgetvotecounts`, `budgetpayouts?sb=`, `mnrawbudgetvote` (POST) | governance |
 | `govlog?hours=24\|168`, `govgroups?hours=24\|168` | budget vote log and identical-ballot groups (PIVX extension; see Governance vote log below) |
 | `search/{query}` | height / hash / txid / address resolution |
 
 The full reference (params, cache TTLs, money units) is served by the explorer
-itself at `/#/api`.
+itself at `/#/api` (not in the previous UI that Docker ships).
 
 Analytics (`/api/v2/analytics/...`): `transactions`, `staking`, `network`,
 `supply`, `richlist`, `wealth-distribution`, `hodl`, `treasury`,
-`coldstaking`, `snapshots`, all served from precomputed series in
-milliseconds.
+`coldstaking`, `snapshots`. Most are served from precomputed series; address-based
+ones answer 503 during an address reindex.
 
 WebSockets: `/websocket` speaks the Blockbook JSON protocol (queries +
 subscriptions); `/ws/blocks`, `/ws/transactions`, `/ws/mempool` are simple
@@ -112,11 +150,12 @@ Prometheus metrics: `/metrics` (block this path at the edge in production;
 ## Operations
 
 - `target/release/db-marker get|clear <marker>`: inspect or reset sync
-  phase markers (e.g. `clear address_index_complete` forces a full address
+  phase markers. Stop the explorer first, even for `get` (e.g. `clear address_index_complete` forces a full address
   index + analytics rebuild on next start; takes minutes, not hours).
 - `target/release/db-query`: read-only diagnostics against a running
   instance (spent-record lookups, outpoint spender search).
-- Re-syncing from scratch is cheap (~20 minutes): stop the explorer, remove
+- Re-syncing from scratch takes ~20 minutes on desktop hardware and up to ~2 h
+  on a small VPS, plus up to about an hour in the background for the daily charts: stop the explorer, remove
   the database directory from `[paths] db_path`, start again.
 - `[paths] gov_db_path` (default `gov.db` beside `db_path`) holds governance vote
   history polled from the node. It cannot be rebuilt: the node overwrites
@@ -142,7 +181,7 @@ Governance "Vote log" tab and at `/api/v2/govlog`. Without it the tab answers
    - `--log`: pivxd's `debug.log` (testnet: under the network subdirectory).
    - `--db`: where the sidecar keeps its store, e.g. beside `gov.db`.
    - `--p2p`: pivxd's P2P address, not RPC; find it with `ss -ltnp | grep
-     pivxd` (51472 by default, other ports on Blockbook layouts). Use an IP
+     pivxd` (Core defaults: 51472 mainnet, 51474 testnet; Blockbook layouts differ). Use an IP
      literal. Optional: without it, votes rejected as older or too soon show
      only their hash, which is all Core logs for them.
 3. Give the explorer's user read access to the `--db` directory (shared group
@@ -163,9 +202,10 @@ independently.
 
 What the data can and cannot show:
 - Coverage starts at the earliest log line the sidecar read. Lines lost to
-  logrotate (copytruncate) while it was down are recorded as gaps.
+  logrotate (copytruncate) while it was down are recorded as gaps. Events are
+  kept 90 days by default (`--retention-days`).
 - With `--p2p`, a vote rejected as older or too soon is read back from
-  pivxd's seen-vote map within ~10 s and stored with its masternode,
+  pivxd's seen-vote map, usually within ~30 s, and stored with its masternode,
   proposal, choice and signed time. Read-back covers rejections from the
   last 24 h; pivxd drops entries when it rebuilds that map, and older rows
   stay hash-only.
@@ -197,7 +237,7 @@ Troubleshooting:
 ```
 src/             backend (sync pipeline, parsers, API, analytics)
 frontend/        the shipped Vue 3 frontend
-frontend-legacy/ previous UI (kept, no longer the default)
+frontend-legacy/ previous UI; the Docker frontend image still ships it
 ops/             Prometheus/Grafana monitoring, nginx edge config, sidecar unit
 tools/           diagnostics, maintenance, and the governance log sidecar
 ```
