@@ -7,9 +7,11 @@
 
 use axum::{http::StatusCode, Extension, Json};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::tickers::DayRates;
 use super::types::BlockbookError;
 use crate::cache::CacheManager;
 
@@ -39,42 +41,46 @@ pub async fn price_v2(
     Extension(cache): Extension<Arc<CacheManager>>,
     Extension(db): Extension<Arc<rocksdb::DB>>,
 ) -> Result<Json<PriceData>, (StatusCode, Json<BlockbookError>)> {
-    // The fallback runs inside the cached compute: an uncached failure made every
-    // request queue on the single-flight lock and re-fetch, ~420 ms each, which
-    // kept CoinGecko answering 429 (2,416 failures per 5,513 requests in 1 h).
-    // Cost: with a stored rate, a recovered source shows up to `PRICE_TTL` late.
-    let cache2 = Arc::clone(&cache);
-    let result = cache
-        .get_or_compute("price:latest", PRICE_TTL, || async move {
-            match fetch_price().await {
-                Ok(p) => Ok(p),
+    // A failed fetch is cached as None: uncached, every request queued on the
+    // single-flight lock and re-fetched, ~420 ms each, which kept CoinGecko answering
+    // 429 (2,416 failures per 5,513 requests in 1 h).
+    // Cost: a recovered source shows up to `PRICE_TTL` late, stored rate or not.
+    let live = cache
+        .get_or_compute("price:latest", PRICE_TTL, || async {
+            Ok::<_, std::convert::Infallible>(match fetch_price().await {
+                Ok(p) => Some(p),
                 Err(e) => {
-                    // Zeros with a fresh timestamp read as "price is 0 right now";
-                    // the stored daily rate is an honest, labeled substitute.
                     tracing::warn!(error = %e, "live PIVX price unavailable; serving stored rate");
-                    let series = super::tickers::cached_series_pub(&db, &cache2).await;
-                    match series.iter().next_back() {
-                        Some((ts, r)) => Ok(PriceData {
-                            usd: r.usd,
-                            eur: r.eur,
-                            btc: r.btc,
-                            last_updated: *ts,
-                            stale: true,
-                        }),
-                        None => Err(()),
-                    }
+                    None
                 }
-            }
+            })
         })
-        .await;
+        .await
+        .unwrap_or_else(|e| match e {});
 
-    // 503 only when nothing has ever been stored; not cached, so the first
-    // successful fetch serves immediately.
-    result.map(Json).map_err(|()| {
+    // Read outside that cache: inside it, a rate stored during an outage stayed
+    // hidden for up to `PRICE_TTL`.
+    let price = match live {
+        Some(p) => Some(p),
+        None => latest_stored(&super::tickers::cached_series_pub(&db, &cache).await),
+    };
+    price.map(Json).ok_or_else(|| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(BlockbookError::new("Price unavailable")),
         )
+    })
+}
+
+/// Zeros with a fresh timestamp read as "price is 0 right now"; the stored daily
+/// rate is an honest, labeled substitute.
+fn latest_stored(series: &BTreeMap<u64, DayRates>) -> Option<PriceData> {
+    series.iter().next_back().map(|(ts, r)| PriceData {
+        usd: r.usd,
+        eur: r.eur,
+        btc: r.btc,
+        last_updated: *ts,
+        stale: true,
     })
 }
 
@@ -197,6 +203,34 @@ async fn fetch_coingecko_price() -> Result<PriceData, Box<dyn std::error::Error 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_fetch_is_cached_and_newest_stored_rate_wins() {
+        let cache = CacheManager::new();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        for _ in 0..3 {
+            let live: Result<Option<PriceData>, ()> = cache
+                .get_or_compute("price:latest", PRICE_TTL, || async {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(None)
+                })
+                .await;
+            assert!(live.unwrap().is_none());
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let rate = |usd| DayRates {
+            usd,
+            eur: 1.0,
+            btc: 1.0,
+        };
+        let mut series = BTreeMap::from([(1, rate(0.1))]);
+        assert_eq!(latest_stored(&series).unwrap().usd, 0.1);
+        series.insert(2, rate(0.2));
+        let p = latest_stored(&series).unwrap();
+        assert!(p.usd == 0.2 && p.last_updated == 2 && p.stale);
+        assert!(latest_stored(&BTreeMap::new()).is_none());
+    }
 
     #[tokio::test]
     #[ignore] // Ignore by default to avoid hitting API in CI
