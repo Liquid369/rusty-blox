@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use super::governance::hidden_err;
 use crate::cache::CacheManager;
 use crate::gov::rejects::{Evidence, Reject};
 use crate::gov::store::{parse_hash, parse_mn_id, scan, Hash, Outpoint, ProposalMeta};
@@ -594,12 +595,7 @@ pub async fn govlog_v2(
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r)
-        .map_err(|detail| {
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(serde_json::json!({"error": "vote log unavailable", "detail": detail})),
-            )
-        })?;
+        .map_err(|e| hidden_err(StatusCode::SERVICE_UNAVAILABLE, "vote log unavailable", e))?;
     cache
         .get_or_compute(
             &format!("govlog:{hours}"),
@@ -633,9 +629,10 @@ pub async fn govlog_v2(
         .await
         .map(Json)
         .map_err(|e| {
-            (
+            hidden_err(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"error": e})),
+                "vote log build failed",
+                e,
             )
         })
 }
@@ -701,7 +698,10 @@ fn build_groups(
     // configured store that fails is reported, never read as "no removals".
     let (log, removals_error) = match log {
         Ok(l) => (l, None),
-        Err(e) => (None, Some(e)),
+        Err(e) => {
+            tracing::warn!(error = %e, "govgroups: node removals unavailable");
+            (None, Some("vote log unavailable"))
+        }
     };
     let removals: Vec<(u64, Hash, String)> = match &log {
         Some(l) => govlog::events(l, from, u64::MAX)?
@@ -839,9 +839,10 @@ pub async fn govgroups_v2(
         .await
         .map(Json)
         .map_err(|e| {
-            (
+            hidden_err(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"error": e})),
+                "voting groups build failed",
+                e,
             )
         })
 }
