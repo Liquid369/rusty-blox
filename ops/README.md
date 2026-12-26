@@ -6,6 +6,7 @@
 
 ```bash
 cd ops/
+touch .env && chmod 600 .env
 echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> .env   # once; every docker-compose command reads it
 docker-compose up -d
 ```

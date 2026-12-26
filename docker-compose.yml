@@ -8,7 +8,9 @@ services:
       dockerfile: Dockerfile
     container_name: rustyblox-api
     ports:
-      - "3005:3005"
+      # Loopback: the raw API skips nginx rate limits and serves /metrics.
+      # Public entry point is the frontend container on 3002.
+      - "127.0.0.1:3005:3005"
     volumes:
       - ./data:/data
       - ./config.toml:/app/config.toml:ro

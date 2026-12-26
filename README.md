@@ -64,12 +64,13 @@ The explorer listens on `http://localhost:3005` (configurable via
 
 ```bash
 cp config.toml.example config.toml   # edit RPC credentials first
+touch .env && chmod 600 .env
 echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> .env
 docker compose up -d                  # backend + frontend + monitoring
 ```
 
-Grafana (`:3000`) and Prometheus (`:9090`) listen on 127.0.0.1 only; reach them
-remotely over an SSH tunnel. An existing `grafana-data` volume keeps the password
+The explorer is on port 3002. The raw API (`:3005`), Grafana (`:3000`) and
+Prometheus (`:9090`) listen on 127.0.0.1 only; reach them remotely over an SSH tunnel. An existing `grafana-data` volume keeps the password
 it was created with, so change an old `admin` login in Grafana itself.
 
 `docker-compose.prod.yml` adds resource limits, log rotation, a
@@ -184,7 +185,8 @@ What the data can and cannot show:
 
 Troubleshooting:
 - `/api/v2/govlog` 503 `vote log unavailable`: the server log line with
-  the same text names the cause (path not set, store missing, permissions).
+  the same text names the cause (store missing, permissions). `vote log not
+  configured`: set `governance.govlog_db_path`.
 - Sidecar `vote recovery: node unreachable over P2P`: wrong `--p2p` port or
   pivxd down; it retries every 60 s and logs once per outage.
 - No vote lines at all: check that `mnbudget` logging is on (`pivx-cli

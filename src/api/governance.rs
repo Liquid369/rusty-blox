@@ -136,7 +136,7 @@ fn node_rpc(m: &'static str, p: serde_json::Value) -> crate::gov::poller::RpcFut
 
 pub(crate) type JsonErr = (StatusCode, Json<serde_json::Value>);
 
-fn json_err(code: StatusCode, msg: impl Into<String>) -> JsonErr {
+pub(crate) fn json_err(code: StatusCode, msg: impl Into<String>) -> JsonErr {
     (code, Json(serde_json::json!({ "error": msg.into() })))
 }
 

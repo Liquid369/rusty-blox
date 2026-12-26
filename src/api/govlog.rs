@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::governance::hidden_err;
+use super::governance::{hidden_err, json_err};
 use crate::cache::CacheManager;
 use crate::gov::rejects::{Evidence, Reject};
 use crate::gov::store::{parse_hash, parse_mn_id, scan, Hash, Outpoint, ProposalMeta};
@@ -588,6 +588,13 @@ pub async fn govlog_v2(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({"error": "hours must be 24 or 168"})),
+        ));
+    }
+    // Normal without the sidecar, so not logged as a failure on every request.
+    if stores.govlog_path.is_none() {
+        return Err(json_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "vote log not configured",
         ));
     }
     let s = stores.clone();

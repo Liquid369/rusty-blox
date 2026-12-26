@@ -42,6 +42,7 @@ prometheus \
 
 ```bash
 # Start on port 3002 (3000, the Grafana default, is often taken)
+export GRAFANA_ADMIN_PASSWORD=...   # only the first start applies it
 GF_SECURITY_ADMIN_PASSWORD="$GRAFANA_ADMIN_PASSWORD" \
 GF_SERVER_HTTP_ADDR=127.0.0.1 \
 grafana-server \
