@@ -134,6 +134,10 @@ Edit `ops/prometheus/prometheus.yml`:
 - targets: ['192.168.1.100:3005']  # Use your host IP
 ```
 
+A host IP works only when the API listens on that address: a bare-metal
+`server.host` other than 127.0.0.1. The root compose stack publishes 3005 on
+127.0.0.1 only; there, target `rustyblox:3005` from its own Prometheus.
+
 ### Grafana shows "No Data"
 
 1. Check Prometheus target is UP: http://localhost:9091/targets
