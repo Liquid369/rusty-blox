@@ -100,22 +100,14 @@ Edit `ops/docker-compose.yml`:
 ```yaml
 grafana:
   ports:
-    - "3002:3000"  # host port on the left; pick any free port
+    - "127.0.0.1:3002:3000"  # change 3002 to any free port; keep 127.0.0.1
 ```
 
 ### Change Admin Password
 
-Edit `ops/docker-compose.yml`:
-```yaml
-environment:
-  - GF_SECURITY_ADMIN_PASSWORD=your_new_password
-```
-
-Then restart:
-```bash
-docker-compose down
-docker-compose up -d
-```
+Change it in Grafana under Profile, Change password. `GRAFANA_ADMIN_PASSWORD` is
+applied only when the `grafana-data` volume is first created, so editing it and
+restarting leaves the old password active.
 
 ### Add More Dashboards
 

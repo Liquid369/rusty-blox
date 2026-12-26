@@ -37,7 +37,7 @@ fi
 # docker-compose.yml refuses to start without a Grafana password. .env is gitignored.
 if [ -z "${GRAFANA_ADMIN_PASSWORD:-}" ]; then
     unset GRAFANA_ADMIN_PASSWORD   # an exported empty value would override .env
-    if ! grep -Eqs "^GRAFANA_ADMIN_PASSWORD=[\"']?[^\"'[:space:]]" .env; then
+    if ! grep -Eqs "^[[:space:]]*GRAFANA_ADMIN_PASSWORD[[:space:]]*=[[:space:]]*[\"']?[^\"'[:space:]]" .env; then
         echo "🔑 Generating a Grafana admin password in .env..."
         GENERATED=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         [ ${#GENERATED} -eq 32 ] || { echo "❌ Could not generate a password"; exit 1; }

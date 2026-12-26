@@ -56,7 +56,8 @@ grafana-server \
 
 # Or with brew services on different port:
 # brew services start grafana
-# Then change port in /usr/local/etc/grafana/grafana.ini
+# First set http_port, http_addr = 127.0.0.1 and admin_password in
+# /usr/local/etc/grafana/grafana.ini: the defaults are all interfaces, admin/admin
 ```
 
 ### 4. Configure Grafana

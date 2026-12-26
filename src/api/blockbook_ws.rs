@@ -21,8 +21,8 @@ use crate::websocket::{BlockchainEvent, EventBroadcaster};
 /// must not become an uncapped side door.
 static WS_SEND_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
-/// Passes through only what REST also shows (bad input, load shed). Storage
-/// errors carry local paths, so they go to the log.
+/// Passes through bad-input and load-shed messages only. Storage errors carry
+/// local paths, so they go to the log.
 fn client_error(e: impl std::fmt::Display) -> String {
     let msg = e.to_string();
     let public = ["Invalid xpub", "Gap limit", "Max scan limit"]
