@@ -12,7 +12,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { getGovProposals, getGovHistory, getGovBatches, getGovChanges, getGovSwings, nextSuperblock } from '../api/client.js'
 import { useChainStore } from '../store.js'
 import { formatPiv } from '../lib/money.js'
-import { formatCount, formatDateTime, timeAgo } from '../lib/format.js'
+import { formatCount, formatDateTime, timeAgo, safeUrl } from '../lib/format.js'
 import { baseOption, palette, hexA, valAxis, areaFill, echarts } from '../lib/chart.js'
 import EChart from './EChart.vue'
 import HudPanel from './HudPanel.vue'
@@ -207,7 +207,7 @@ function swingText(s) {
       <h2 class="section-title">{{ sel.name }} · history</h2>
       <div class="selmeta mono dim">
         hash {{ sel.hash.slice(0, 16) }}… · payee {{ sel.payee }} · blocks {{ formatCount(sel.start) }} to {{ formatCount(sel.end) }}
-        · <a :href="sel.url" target="_blank" rel="noopener noreferrer nofollow">{{ sel.url }}</a>
+        · <a v-if="safeUrl(sel.url)" :href="safeUrl(sel.url)" target="_blank" rel="noopener noreferrer nofollow">{{ sel.url }}</a><span v-else>{{ sel.url }}</span>
       </div>
 
       <div class="grid2">
