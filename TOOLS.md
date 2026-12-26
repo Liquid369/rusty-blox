@@ -41,11 +41,13 @@ the live tail-only path maintains it automatically.
 ### `reset-live-watermark [days=2]` - repair a stale/partial live window *(RW, backend stopped)*
 Deletes the last `N` calendar days' `analytics_tx_day` blobs and their difficulty/
 interval side keys, and resets `analytics_live_height` so Lane I rebuilds those days
-on the next tick. Treasury data is not touched. `N` is 1 to 3. Refuses to
-run unless `sync.live_analytics = true`, `live_analytics_shadow = false`,
-`sync.auto_start` is on and `analytics_live_ready` is set: otherwise nothing would
-rebuild the deleted days. `DB_PATH` must match `paths.db_path`, because the flags are
-read from the same `config.toml`.
+on the next tick. Treasury data is not touched. `N` is 1 or 2.
+Refuses to run unless `sync.live_analytics = true`, `sync.live_analytics_shadow = false`,
+`sync.auto_start` is on, `analytics_live_ready` is set and the indexed tip is under a day
+old: otherwise the deleted days would not be fully rebuilt. It reads those settings from
+the `config.toml` in the current directory, so use the same file as the explorer (in
+Docker, the mounted one). Restart the explorer right after; staker, address and orphan
+counts return within about an hour.
 Use when the watermark ended up ahead of actual coverage (e.g. a day shows
 too few `blocks` and drops off the chart).
 
