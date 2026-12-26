@@ -5,6 +5,9 @@ echo "🚀 Starting rusty-blox Monitoring Stack"
 echo "========================================"
 echo ""
 
+: "${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD before starting the stack}"
+export GRAFANA_ADMIN_PASSWORD
+
 # Check prerequisites
 echo "Checking prerequisites..."
 
@@ -55,7 +58,7 @@ echo "✅ Monitoring stack started!"
 echo ""
 echo "📍 Access points:"
 echo "   • Prometheus: http://localhost:9091"
-echo "   • Grafana:    http://localhost:3002 (admin / rustyblox_admin)"
+echo "   • Grafana:    http://localhost:3002 (admin / \$GRAFANA_ADMIN_PASSWORD)"
 echo ""
 echo "📋 Process IDs:"
 echo "   • Prometheus: $PROM_PID"

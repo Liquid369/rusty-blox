@@ -21,6 +21,22 @@ use crate::websocket::{BlockchainEvent, EventBroadcaster};
 /// must not become an uncapped side door.
 static WS_SEND_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
+/// Passes through bad-input and load-shed messages only. Storage errors carry
+/// local paths, so they go to the log.
+fn client_error(e: impl std::fmt::Display) -> String {
+    let msg = e.to_string();
+    let public = ["Invalid xpub", "Gap limit", "Max scan limit"]
+        .iter()
+        .any(|p| msg.starts_with(p))
+        || msg == super::addresses::XPUB_BUSY
+        || msg == super::balance_history::TOO_MANY_TXS;
+    if public {
+        return msg;
+    }
+    tracing::warn!(error = %msg, "ws request failed");
+    "Internal error; please retry".to_string()
+}
+
 /// Ws-side reindex gate, same contract as the REST 503.
 fn require_addr_index(ctx: &Ctx) -> Result<(), String> {
     if crate::chain_state::addr_index_ready(&ctx.db) {
@@ -454,7 +470,7 @@ async fn dispatch(
                 let mut info = tokio::time::timeout(super::addresses::XPUB_WS_CAP, compute)
                     .await
                     .map_err(|_| "xpub compute timed out; please retry".to_string())?
-                    .map_err(|e| e.to_string())?;
+                    .map_err(client_error)?;
                 super::addresses::apply_xpub_mempool_overlay(
                     &ctx.mempool,
                     &descriptor,
@@ -478,7 +494,7 @@ async fn dispatch(
                         || async move { super::addresses::compute_address_info(&db, &d, &qc).await },
                     )
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(client_error)?;
                 super::addresses::apply_address_mempool_overlay(
                     &ctx.db,
                     &ctx.mempool,
@@ -515,7 +531,7 @@ async fn dispatch(
                     tokio::time::timeout(super::addresses::XPUB_WS_CAP, compute)
                         .await
                         .map_err(|_| "xpub compute timed out; please retry".to_string())?
-                        .map_err(|e| e.to_string())?;
+                        .map_err(client_error)?;
                 for (addr, path) in &derived {
                     super::addresses::apply_utxo_mempool_overlay(&ctx.mempool, addr, &mut rows)
                         .await;
@@ -543,7 +559,7 @@ async fn dispatch(
                     || async move { super::addresses::compute_utxos(&db, &d).await },
                 )
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(client_error)?;
             super::addresses::apply_utxo_mempool_overlay(&ctx.mempool, descriptor, &mut utxos)
                 .await;
             serde_json::to_value(utxos).map_err(|e| e.to_string())
@@ -610,7 +626,7 @@ async fn dispatch(
                     },
                 )
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(client_error)?;
             // Spec param is a currencies array; fiatcurrency kept as a
             // fallback alias. One currency narrows the attach; several attach
             // all stored rates then filter per bucket.
@@ -797,6 +813,24 @@ async fn dispatch(
         other => {
             debug!(method = %other, "ws unknown method");
             Err(format!("unknown method '{other}'"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client_error;
+
+    #[test]
+    fn client_error_hides_storage_errors() {
+        let leak = "IO error: No such file: /root/data/blocks.db/000123.sst";
+        assert_eq!(client_error(leak), "Internal error; please retry");
+        for ok in [
+            "Gap limit must be at least 1",
+            crate::api::addresses::XPUB_BUSY,
+            crate::api::balance_history::TOO_MANY_TXS,
+        ] {
+            assert_eq!(client_error(ok), ok);
         }
     }
 }

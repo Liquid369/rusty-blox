@@ -13,7 +13,7 @@ Your monitoring stack is **UP and RUNNING**:
 1. **Open**: http://localhost:3002
 2. **Login**: 
    - Username: `admin`
-   - Password: `rustyblox_admin`
+   - Password: the `GRAFANA_ADMIN_PASSWORD` set at first start
 
 3. **Add Data Source**:
    - Configuration → Data Sources → Add data source → Prometheus
@@ -51,6 +51,7 @@ cd ops
 
 ```bash
 cd ops
+export GRAFANA_ADMIN_PASSWORD=...   # required; only the first start applies it
 ./start-monitoring.sh
 ```
 

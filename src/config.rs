@@ -1,6 +1,7 @@
 pub use config::Config;
 pub use once_cell::sync::OnceCell;
 use std::error::Error;
+use std::net::{IpAddr, Ipv4Addr};
 
 static GLOBAL_CONFIG: OnceCell<Config> = OnceCell::new();
 
@@ -64,4 +65,42 @@ pub fn get_db_path(config: &Config) -> Result<String, Box<dyn Error>> {
     config
         .get_string("paths.db_path")
         .map_err(|e| format!("Missing paths.db_path in config: {e}").into())
+}
+
+/// Listen address from `server.host`. Missing or unparseable values stay on
+/// loopback: they used to bind 0.0.0.0, putting /metrics and the un-rate-limited
+/// API on the network after a typo. All interfaces needs an explicit "0.0.0.0".
+pub fn bind_ip(host: Option<&str>) -> IpAddr {
+    const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    match host.map(str::trim) {
+        None | Some("localhost") => LOOPBACK,
+        Some(h) => h.parse().unwrap_or_else(|_| {
+            tracing::error!(
+                host = h,
+                "bind address is not an IP address; listening on 127.0.0.1"
+            );
+            LOOPBACK
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_ip;
+
+    #[test]
+    fn bind_ip_never_widens_a_bad_host() {
+        for h in [
+            None,
+            Some("localhost"),
+            Some(""),
+            Some("300.0.0.1"),
+            Some("example.com"),
+        ] {
+            assert_eq!(bind_ip(h).to_string(), "127.0.0.1", "{h:?}");
+        }
+        for h in ["0.0.0.0", "127.0.0.1", "10.0.0.5", "::1", "::"] {
+            assert_eq!(bind_ip(Some(h)).to_string(), h);
+        }
+    }
 }

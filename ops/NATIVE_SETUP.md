@@ -31,7 +31,7 @@ prometheus \
   --config.file=/Users/liquid/Projects/rusty-blox/ops/prometheus/prometheus.yml \
   --storage.tsdb.path=/Users/liquid/Projects/rusty-blox/ops/prometheus/data \
   --storage.tsdb.retention.time=30d \
-  --web.listen-address=:9091 \
+  --web.listen-address=127.0.0.1:9091 \
   --web.enable-lifecycle &
 
 # Or run in background with brew services:
@@ -42,6 +42,9 @@ prometheus \
 
 ```bash
 # Start on port 3002 (3000, the Grafana default, is often taken)
+export GRAFANA_ADMIN_PASSWORD=...   # only the first start applies it
+GF_SECURITY_ADMIN_PASSWORD="$GRAFANA_ADMIN_PASSWORD" \
+GF_SERVER_HTTP_ADDR=127.0.0.1 \
 grafana-server \
   --config=/usr/local/etc/grafana/grafana.ini \
   --homepath=/usr/local/share/grafana \
@@ -53,13 +56,14 @@ grafana-server \
 
 # Or with brew services on different port:
 # brew services start grafana
-# Then change port in /usr/local/etc/grafana/grafana.ini
+# First set http_port, http_addr = 127.0.0.1 and admin_password in
+# /usr/local/etc/grafana/grafana.ini: the defaults are all interfaces, admin/admin
 ```
 
 ### 4. Configure Grafana
 
 1. Open http://localhost:3002
-2. Login: admin / rustyblox_admin
+2. Login: admin / the `GRAFANA_ADMIN_PASSWORD` set at first start
 3. Add Prometheus data source:
    - URL: http://localhost:9091
    - Access: Server (default)

@@ -6,7 +6,7 @@ services:
     image: prom/prometheus:latest
     container_name: rustyblox-prometheus
     ports:
-      - "9091:9090"  # Using 9091 to avoid conflicts
+      - "127.0.0.1:9091:9090"  # Using 9091 to avoid conflicts
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml
@@ -27,7 +27,7 @@ services:
     image: grafana/grafana:latest
     container_name: rustyblox-grafana
     ports:
-      - "3002:3000"  # Using 3002 to avoid conflicts (3000: existing Grafana, 3001: frontend)
+      - "127.0.0.1:3002:3000"  # Using 3002 to avoid conflicts (3000: existing Grafana, 3001: frontend)
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in environment}

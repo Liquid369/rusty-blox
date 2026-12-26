@@ -34,6 +34,18 @@ if [ ! -f "config.toml" ]; then
     read -p "Press Enter after editing config.toml to continue..."
 fi
 
+# docker-compose.yml refuses to start without a Grafana password. .env is gitignored.
+if [ -z "${GRAFANA_ADMIN_PASSWORD:-}" ]; then
+    unset GRAFANA_ADMIN_PASSWORD   # an exported empty value would override .env
+    if ! grep -Eqs "^[[:space:]]*GRAFANA_ADMIN_PASSWORD[[:space:]]*=[[:space:]]*[\"']?[^\"'[:space:]]" .env; then
+        echo "🔑 Generating a Grafana admin password in .env..."
+        GENERATED=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+        [ ${#GENERATED} -eq 32 ] || { echo "❌ Could not generate a password"; exit 1; }
+        touch .env && chmod 600 .env
+        printf '\nGRAFANA_ADMIN_PASSWORD=%s\n' "$GENERATED" >> .env
+    fi
+fi
+
 # Create data directory
 echo "📁 Creating data directory..."
 mkdir -p data
@@ -87,8 +99,8 @@ echo "======================================"
 echo ""
 echo "Access your services at:"
 echo "  📊 Frontend:   http://localhost:3002"
-echo "  🔌 API:        http://localhost:3001/api/v2/"
-echo "  📈 Grafana:    http://localhost:3000 (admin/admin)"
+echo "  🔌 API:        http://localhost:3005/api/v2/"
+echo "  📈 Grafana:    http://localhost:3000 (admin / GRAFANA_ADMIN_PASSWORD, see .env)"
 echo "  📉 Prometheus: http://localhost:9090"
 echo ""
 echo "Useful commands:"

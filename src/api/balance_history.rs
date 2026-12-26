@@ -26,7 +26,7 @@ pub use axum::extract::Path as AxumPath;
 /// Zerocoin-era caveat (accepted): a zerocoin spend of this address's coin has
 /// no resolvable prevout, so it never debits; the SAME blind spot the lifetime
 /// r/s totals have, which is what keeps the series consistent with BALANCE.
-const TOO_MANY_TXS: &str = "Address has too many transactions for a balance history";
+pub(crate) const TOO_MANY_TXS: &str = "Address has too many transactions for a balance history";
 
 fn max_txs_cap() -> usize {
     std::env::var("RUSTYBLOX_BALANCE_HISTORY_MAX_TXS")

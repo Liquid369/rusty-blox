@@ -134,10 +134,21 @@ fn node_rpc(m: &'static str, p: serde_json::Value) -> crate::gov::poller::RpcFut
     Box::pin(async move { rpc_call_json(m, p).await.map_err(|e| e.to_string()) })
 }
 
-type JsonErr = (StatusCode, Json<serde_json::Value>);
+pub(crate) type JsonErr = (StatusCode, Json<serde_json::Value>);
 
-fn json_err(code: StatusCode, msg: impl Into<String>) -> JsonErr {
+pub(crate) fn json_err(code: StatusCode, msg: impl Into<String>) -> JsonErr {
     (code, Json(serde_json::json!({ "error": msg.into() })))
+}
+
+/// Logs the cause and answers with `public` only: RocksDB and node errors carry
+/// local paths and internals.
+pub(crate) fn hidden_err(
+    code: StatusCode,
+    public: &'static str,
+    cause: impl std::fmt::Display,
+) -> JsonErr {
+    tracing::warn!(error = %cause, "{public}");
+    json_err(code, public)
 }
 
 /// GET /api/v2/budgetvotecounts
@@ -159,7 +170,13 @@ pub async fn budget_vote_counts_v2(
         })
         .await
         .map(Json)
-        .map_err(|e| json_err(StatusCode::INTERNAL_SERVER_ERROR, e))
+        .map_err(|e| {
+            hidden_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "budget vote counts unavailable",
+                e,
+            )
+        })
 }
 
 #[derive(serde::Deserialize)]
@@ -188,7 +205,13 @@ pub async fn budget_payouts_v2(
     }
     let cycle = net.budget_cycle_blocks as u32;
     let tip = crate::chain_state::get_chain_state(&db)
-        .map_err(|e| json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| {
+            hidden_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "chain state unavailable",
+                e,
+            )
+        })?
         .height
         .max(0) as u32;
     let sb = q.sb.unwrap_or(tip - tip % cycle);
@@ -243,5 +266,11 @@ pub async fn budget_payouts_v2(
         )
         .await
         .map(Json)
-        .map_err(|e| json_err(StatusCode::INTERNAL_SERVER_ERROR, e))
+        .map_err(|e| {
+            hidden_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "budget payouts unavailable",
+                e,
+            )
+        })
 }
