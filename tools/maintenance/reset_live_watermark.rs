@@ -4,9 +4,11 @@
 //!
 //! Usage: reset-live-watermark [days]   (default 2 = redo the tip day + the day
 //! before it)
-use rustyblox::config::{get_db_path, load_config};
+use rustyblox::analytics_live;
+use rustyblox::config::{get_db_path, get_global_config, init_global_config};
 use rustyblox::enrich_addresses::unix_to_date;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 fn header_date(db: &rocksdb::DB, height: i32) -> Option<String> {
     let cf_meta = db.cf_handle("chain_metadata")?;
@@ -28,11 +30,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .and_then(|s| s.parse().ok())
         .unwrap_or(2);
-    let config = load_config()?;
-    let db_path = get_db_path(&config)?;
+    init_global_config()?;
+    // Only Lane I writing the real keyspace rebuilds what this deletes. In any other
+    // mode the days stay missing from the charts until a full re-enrich.
+    if !analytics_live::is_enabled() || analytics_live::shadow_mode() {
+        return Err(format!(
+            "refusing: set {} = true and {} = false first, or the deleted days are never rebuilt",
+            analytics_live::FLAG_KEY,
+            analytics_live::SHADOW_FLAG_KEY
+        )
+        .into());
+    }
+    let db_path = get_db_path(get_global_config())?;
     let mut opts = rocksdb::Options::default();
     opts.create_if_missing(false);
-    let db = rustyblox::db_utils::open_tool_db(&opts, &db_path)?;
+    let db = Arc::new(rustyblox::db_utils::open_tool_db(&opts, &db_path)?);
+    if !analytics_live::is_ready(&db) {
+        return Err(
+            "refusing: analytics_live_ready is not set, so Lane I is parked and the \
+                    deleted days are never rebuilt; run a full re-enrich instead"
+                .into(),
+        );
+    }
     let cf = db.cf_handle("chain_state").ok_or("no chain_state")?;
 
     let tip = db

@@ -41,10 +41,10 @@ the live tail-only path maintains it automatically.
 ### `reset-live-watermark [days=2]` - repair a stale/partial live window *(RW, backend stopped)*
 Deletes the last `N` calendar days' `analytics_tx_day` blobs and their difficulty/
 interval side keys, and resets `analytics_live_height` so Lane I rebuilds those days
-on the next tick. Treasury data is not touched. **Only with
-`sync.live_analytics = true` and `live_analytics_shadow = false`:** otherwise
-nothing rebuilds the deleted days and they stay missing from the charts until a full
-re-enrich. Use when the watermark ended up ahead of actual coverage (e.g. a day shows
+on the next tick. Treasury data is not touched. Refuses to run unless
+`sync.live_analytics = true`, `live_analytics_shadow = false` and
+`analytics_live_ready` is set: otherwise nothing would rebuild the deleted days.
+Use when the watermark ended up ahead of actual coverage (e.g. a day shows
 too few `blocks` and drops off the chart).
 
 ### `live-debug` - dump live-analytics state *(read-only)*
