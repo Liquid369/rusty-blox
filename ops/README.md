@@ -2,7 +2,14 @@
 
 ## Quick Start
 
+Docker stack below. For native Prometheus and Grafana see `NATIVE_SETUP.md`;
+on a Linux host with the API on 127.0.0.1, native is the simpler choice.
+
 ### 1. Start Monitoring Stack
+
+Prometheus runs in a container, so first change the `rustyblox` target in
+`ops/prometheus/prometheus.yml` from `localhost:3005` to an address it can reach
+(`host.docker.internal:3005` on Docker Desktop; see Troubleshooting for Linux).
 
 ```bash
 cd ops/
@@ -48,21 +55,13 @@ Check Prometheus is scraping metrics:
 
 The main dashboard shows:
 
-**Status Row:**
-- Sync progress percentage
-- Blocks behind network tip
-- RPC connection status
-- Current block height
+- Sync progress, blocks behind, indexed height, chain tip height
+- RPC latency p50/p95: `getblockhash`, `getblockcount`, `getblock`
+- DB flush latency p50/p95 and batch size, by column family
 
-**Performance Metrics:**
-- Block processing rate (blocks/sec)
-- Transaction processing rate (tx/sec)
-- P50/P95/P99 latency for parsing, DB writes, RPC calls
-
-**Health Monitoring:**
-- Error rates by type (DB, RPC, parsing, invariants)
-- Cache hit rates
-- Reorg detection and depth
+Known gap: the first three use `stage="block_index"`, set at startup and during bulk
+sync. While the explorer follows the tip they fall behind by one block a minute. For
+the live height query `rustyblox_indexed_height{stage="rpc_monitor"}`.
 
 ## Useful Commands
 
@@ -125,18 +124,16 @@ restarting leaves the old password active.
 curl http://localhost:3005/metrics
 ```
 
-**Check Docker can reach host:**
-- On Mac/Windows: `host.docker.internal` should work
-- On Linux: May need to use host IP address
+**Check the target in `ops/prometheus/prometheus.yml`:**
 
-Edit `ops/prometheus/prometheus.yml`:
-```yaml
-- targets: ['192.168.1.100:3005']  # Use your host IP
-```
+| Setup | Target |
+|---|---|
+| Native Prometheus | `localhost:3005` (shipped value) |
+| `ops/docker-compose.yml` on Docker Desktop | `host.docker.internal:3005` (not tested with the API on 127.0.0.1) |
+| `ops/docker-compose.yml` on Linux | the host IP; needs `server.host` on that address and a firewall on 3005 |
+| Root `docker-compose.yml` (its own Prometheus) | `rustyblox:3005` |
 
-A host IP works only when the API listens on that address: a bare-metal
-`server.host` other than 127.0.0.1. The root compose stack publishes 3005 on
-127.0.0.1 only; there, target `rustyblox:3005` from its own Prometheus.
+All setups share this file, so change it back when switching. The root stack publishes 3005 on 127.0.0.1 only, so a host IP does not reach it.
 
 ### Grafana shows "No Data"
 
@@ -159,39 +156,45 @@ lsof -i :9091
 
 ## Metrics Catalog
 
-`curl http://localhost:3005/metrics` lists every metric with its HELP text.
+`curl http://localhost:3005/metrics` lists every metric that has a value, with its HELP text.
 
 Key metrics:
-- `rustyblox_blocks_processed_total` - Block processing counter
 - `rustyblox_indexed_height` - Current sync height
 - `rustyblox_blocks_behind_tip` - How far behind network
 - `rustyblox_rpc_connected` - RPC connection status (0/1)
-- `rustyblox_invariant_violations_total` - Data integrity violations
+- `rustyblox_reorg_events_total` - Reorgs handled
+
+`rustyblox_blocks_processed_total` counts blocks imported by a full sync, not
+blocks followed at the tip. These are registered but never updated:
+`rustyblox_transactions_processed_total`, `rustyblox_invariant_violations_total`,
+`rustyblox_tx_parse_errors_total`, `rustyblox_process_resident_memory_bytes`.
 
 ## Alert Rules
 
 Prometheus includes pre-configured alerts in `ops/prometheus/alerts.yml`, including:
 
-- **BlockProcessingStalled** - No blocks processed for 5 minutes
-- **InvariantViolation** - Data integrity violation detected
-- **HighErrorRate** - >10 errors/minute
-- **RPCConnectionLost** - RPC disconnected for 2+ minutes
-- **ExcessiveReorgs** - >5 reorgs in 1 hour
+- **HighBlockLag** - more than 100 blocks behind for 10 minutes
+- **RPCConnectionLost** - RPC disconnected for 2 minutes
+- **HighErrorRate** - about 10 DB + RPC errors/minute for 5 minutes
+- **ExcessiveReorgs** - more than 6 reorgs per 10 minutes, for 10 minutes
+- **DeepReorg** - last reorg deeper than 10 blocks; stays on until the next reorg or a restart
+
+Known gaps: `BlockProcessingStalled` is not usable, because its counter moves only
+during a full sync: it fires at the tip after one. `HighErrorRate` stays silent until
+both a DB and an RPC error have occurred. `CacheHitRateLow` measures the API response cache. `InvariantViolation`,
+`HighMemoryUsage` and `HighParseErrorRate` never fire (metrics not updated).
+`LowDiskSpace` needs node_exporter.
 
 Alerts show in Prometheus UI: http://localhost:9091/alerts
 
 To receive alert notifications, configure Alertmanager (optional).
 
-## Next Steps
-
-1. ✅ Start monitoring stack
-2. ✅ Verify Prometheus is scraping
-3. ✅ Open Grafana dashboard
-4. 📊 Monitor your sync progress!
-5. 🔔 Configure Alertmanager for notifications (optional)
+Useful queries:
+- RPC p99: `histogram_quantile(0.99, sum by (le, method) (rate(rustyblox_rpc_call_duration_seconds_bucket[5m])))`
+- RPC errors by type: `sum by (error_type) (rate(rustyblox_rpc_errors_total[5m]))`
+- Uptime: `time() - rustyblox_service_start_timestamp_seconds`
 
 ## Support
 
-- Dashboard issues: Check browser console for errors
 - Metrics missing: Verify rustyblox is exposing them
 - Performance: Grafana/Prometheus use ~200MB RAM each

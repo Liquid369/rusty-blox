@@ -69,10 +69,10 @@ echo "   kill $PROM_PID $GRAFANA_PID"
 echo "   or run: ./stop-monitoring.sh"
 echo ""
 echo "📊 Next steps:"
-echo "   1. Make sure rusty-blox is running (cargo run --release)"
+echo "   1. Make sure rusty-blox is running (from the repo root: cargo run --release --bin rustyblox)"
 echo "   2. Open Grafana: http://localhost:3002"
 echo "   3. Add Prometheus data source: http://localhost:9091"
-echo "   4. Import dashboard from: grafana/dashboards/rustyblox-main.json"
+echo "   4. Import dashboard from: grafana/dashboards/rustyblox-improved.json"
 echo ""
 
 # Save PIDs for stop script
