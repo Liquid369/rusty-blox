@@ -38,7 +38,11 @@ fn header_time(db: &rocksdb::DB, height: i32) -> Option<u64> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let days = parse_days(std::env::args().nth(1).as_deref())?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() > 1 {
+        return Err("refusing: the only argument is the number of days".into());
+    }
+    let days = parse_days(args.first().map(String::as_str))?;
     init_global_config()?;
     let config = get_global_config();
     // Only a running Lane I writing the real keyspace rebuilds what this deletes. In
@@ -63,9 +67,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = rocksdb::Options::default();
     opts.create_if_missing(false);
     let db = Arc::new(rustyblox::db_utils::open_tool_db(&opts, &db_path)?);
-    if !analytics_live::is_ready(&db) || analytics_live::watermark(&db) < 0 {
+    if !analytics_live::is_ready(&db) {
         return Err(
-            "refusing: analytics_live_ready or the watermark is not set, so Lane I is parked and the \
+            "refusing: analytics_live_ready is not set, so Lane I is parked and the \
                     deleted days are never rebuilt; run a full re-enrich instead"
                 .into(),
         );
@@ -98,13 +102,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut h_first = tip;
     let mut h = tip;
     while h > 0 {
-        if let Some(d) = header_time(&db, h).map(unix_to_date) {
-            if !redo.contains(&d) && redo.len() == days {
-                break; // d is an older date beyond the window
-            }
-            redo.insert(d);
-            h_first = h;
+        // Lane I skips a block it cannot read, so rebuilding across one loses it.
+        let t = header_time(&db, h)
+            .ok_or_else(|| format!("refusing: no readable header at height {h}"))?;
+        let d = unix_to_date(t);
+        if !redo.contains(&d) && redo.len() == days {
+            break; // d is an older date beyond the window
         }
+        redo.insert(d);
+        h_first = h;
         h -= 1;
     }
     if redo.is_empty() {
@@ -117,8 +123,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         redo.len(),
         redo
     );
-    // Never forward: Lane I may be behind, and the blocks in between would be skipped.
-    let new_watermark = analytics_live::watermark(&db).min(h_first - 1);
+    // Moving the watermark forward skips unprocessed blocks; keeping it replays blocks
+    // into days that are not deleted, which counts them twice.
+    let new_watermark = h_first - 1;
+    let current = analytics_live::watermark(&db);
+    if current < new_watermark {
+        return Err(format!(
+            "refusing: Lane I is behind (at {current}, days start after {new_watermark}); \
+             restart the explorer and let it catch up"
+        )
+        .into());
+    }
     println!("watermark resets to {new_watermark}");
 
     // Drop the affected dates from the API index, delete their blobs + side keys,

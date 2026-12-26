@@ -43,8 +43,9 @@ Deletes the last `N` calendar days' `analytics_tx_day` blobs and their difficult
 interval side keys, and resets `analytics_live_height` so Lane I rebuilds those days
 on the next tick. Treasury data is not touched. `N` is 1 or 2.
 Refuses to run unless `sync.live_analytics = true`, `sync.live_analytics_shadow = false`,
-`sync.auto_start` is on, `analytics_live_ready` is set and the indexed tip is under a day
-old: otherwise the deleted days would not be fully rebuilt. It reads those settings from
+`sync.auto_start` is on, `analytics_live_ready` is set, the indexed tip is under a day
+old and Lane I is not behind the days to redo: otherwise they would not be rebuilt
+correctly. `DB_PATH` may not name another DB here. It reads those settings from
 the `config.toml` in the current directory, so use the same file as the explorer (in
 Docker, the mounted one). Restart the explorer right after; staker, address and orphan
 counts return within about an hour.
